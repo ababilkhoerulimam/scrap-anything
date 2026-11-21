@@ -136,7 +136,7 @@ def social_report(raw_dir: Path, platform: str) -> Dict[str, Any]:
 
     for record in _iter_jsonl(paths):
         total += 1
-        topic = record.get("topic") or "unknown"
+        topic = record.get("sport") or "unknown"
         entry = topics.setdefault(
             topic, {"videos": 0, "comments": 0, "replies": 0, "stop_reasons": {}, "truncated": 0}
         )
