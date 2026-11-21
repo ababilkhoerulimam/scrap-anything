@@ -154,7 +154,7 @@ def find_next_page_url(html: str, current_url: str) -> Optional[str]:
 def _domain_of(url: str) -> str:
     """Returns the bare domain used for extraction rule lookup."""
     try:
-        return urlparse(url).netloc.replace("www.", "").lower()
+        return urllib.parse.urlparse(url).netloc.replace("www.", "").lower()
     except Exception:
         return ""
 

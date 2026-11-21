@@ -18,7 +18,9 @@ from channels.portal_news import (
     find_next_page_url,
     extract_clean_article_text,
     consolidate_article_pages,
+    _domain_of,
 )
+from processors.extraction_rules import rules_for
 from channels.social_youtube import YouTubeChannel
 from channels.social_twitter import TwitterChannel
 from backends.jina_reader import is_antibot_page
@@ -522,6 +524,17 @@ class TestSportsChannels(unittest.TestCase):
         # 4. Single-page content without pagination
         html_single = '<html><body><p>Berita tuntas dalam satu halaman.</p></body></html>'
         self.assertIsNone(find_next_page_url(html_single, base_url))
+
+    def test_domain_of_returns_the_host(self):
+        self.assertEqual(_domain_of("https://sport.detik.com/x"), "sport.detik.com")
+        self.assertEqual(_domain_of("https://www.jawapos.com/x"), "jawapos.com")
+        self.assertEqual(_domain_of("bukan url"), "")
+
+    def test_per_domain_rule_is_reachable_from_the_channel(self):
+        # _domain_of used to call an unimported urlparse, so the NameError was
+        # swallowed and every URL returned "". That silently disabled every
+        # rule in config/extraction_rules.json on this path.
+        self.assertIsNotNone(rules_for(_domain_of("https://sport.detik.com/x")))
 
     def test_extract_clean_article_text(self):
         html_with_noise = """
