@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from typing import Dict, Optional, Tuple
 
 from backends.wordpress_rest import fetch_post_body
-from channels.portal_news import extract_clean_article_text, is_cloudflare_challenge
+from channels.portal_news import extract_clean_article_text, extract_title, is_cloudflare_challenge
 from processors import session_store
 from processors.cleaner import normalize_article
 from processors.content_policy import REJECT, shape_decision
@@ -150,7 +150,7 @@ async def fetch_article(
         content = normalize_article(extract_clean_article_text(html, domain))
         if len(content) < min_content_length:
             return None
-        result = _success(content, backend, url=url)
+        result = _success(content, backend, extract_title(html, url), url=url)
         if result.content is None:
             # A rejected shape means this rung produced no article, so the next
             # rung still gets a turn: an envelope comes from the fetch, not the URL.

@@ -159,6 +159,116 @@ def _domain_of(url: str) -> str:
         return ""
 
 
+_JSON_LD_BLOCK = re.compile(
+    r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+    re.DOTALL | re.IGNORECASE,
+)
+_H1_TAG = re.compile(r"<h1[^>]*>(.*?)</h1>", re.DOTALL | re.IGNORECASE)
+_TITLE_TAG = re.compile(r"<title[^>]*>(.*?)</title>", re.DOTALL | re.IGNORECASE)
+_OG_TITLE_FIRST = re.compile(
+    r'<meta[^>]+(?:property|name)=["\']og:title["\'][^>]+content=["\']([^"\']*)["\']',
+    re.IGNORECASE,
+)
+_OG_TITLE_LAST = re.compile(
+    r'<meta[^>]+content=["\']([^"\']*)["\'][^>]+(?:property|name)=["\']og:title["\']',
+    re.IGNORECASE,
+)
+_SITE_TAIL_SEPARATORS = (" | ", " - ", " : ", " — ")
+
+
+def _plain_text(raw: str) -> str:
+    """Drops tags and entities so a headline reads as text, not markup."""
+    text = html_lib.unescape(re.sub(r"<[^>]+>", " ", raw or ""))
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _jsonld_headline(payload: Any) -> str:
+    """Returns the first headline of an Article node anywhere in a JSON-LD tree."""
+    if isinstance(payload, list):
+        for item in payload:
+            found = _jsonld_headline(item)
+            if found:
+                return found
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    found = _jsonld_headline(payload.get("@graph"))
+    if found:
+        return found
+    types = payload.get("@type") or ""
+    if isinstance(types, str):
+        types = [types]
+    if any("article" in str(kind).lower() for kind in types):
+        headline = payload.get("headline")
+        if isinstance(headline, str) and headline.strip():
+            return _plain_text(headline)
+    return ""
+
+
+def _strip_site_tail(title: str, domain: str) -> str:
+    """Removes a trailing site name, but only when it is recognisably one.
+
+    "Hasil Persib vs Persija - 2-1" must survive, so a tail is dropped only when
+    it carries the page's own brand, "PAGE ALL", or a pagination label.
+    """
+    labels = [part for part in domain.split(".") if part]
+    brand = re.sub(r"[^a-z0-9]", "", labels[-2].lower()) if len(labels) >= 2 else ""
+    for separator in _SITE_TAIL_SEPARATORS:
+        head, found, tail = title.rpartition(separator)
+        if not found or not head.strip():
+            continue
+        flat = re.sub(r"[^a-z0-9]", "", tail.lower())
+        if not flat:
+            continue
+        if "pageall" in flat or "halaman" in flat or (brand and brand in flat):
+            return head.strip()
+    return title.strip()
+
+
+def extract_title(html: str, url: str = "") -> str:
+    """Returns the page headline, preferring sources that carry no site tail.
+
+    Order is measured, not chosen: on the big portals <title> and og:title end
+    with " - PAGE ALL : <site>", while JSON-LD headline and <h1> hold the clean
+    headline. url is only used to recognise the site's own name in a tail.
+    """
+    if not html:
+        return ""
+
+    for block in _JSON_LD_BLOCK.findall(html):
+        payload = None
+        for candidate in (block.strip(), html_lib.unescape(block.strip())):
+            try:
+                payload = json.loads(candidate)
+                break
+            except ValueError:
+                continue
+        if payload is None:
+            continue
+        headline = _jsonld_headline(payload)
+        if headline:
+            return headline
+
+    match = _H1_TAG.search(html)
+    if match:
+        heading = _plain_text(match.group(1))
+        if heading:
+            return heading
+
+    domain = _domain_of(url) if url else ""
+    for pattern in (_OG_TITLE_FIRST, _OG_TITLE_LAST):
+        match = pattern.search(html)
+        if match:
+            title = _strip_site_tail(_plain_text(match.group(1)), domain)
+            if title:
+                return title
+
+    match = _TITLE_TAG.search(html)
+    if match:
+        return _strip_site_tail(_plain_text(match.group(1)), domain)
+    return ""
+
+
 def extract_clean_article_text(html: str, domain: Optional[str] = None) -> str:
     """
     Extracts article text from HTML, prioritizing trafilatura for clean body
@@ -406,6 +516,7 @@ class PortalNewsChannel(SportsChannel):
                                 return {
                                     "url": normalized_url,
                                     "content": clean_content,
+                                    "title": extract_title(html, normalized_url),
                                     "backend": "curl_impersonate",
                                     "status": "success",
                                 }
@@ -480,6 +591,7 @@ class PortalNewsChannel(SportsChannel):
                         return {
                             "url": normalized_url,
                             "content": full_content,
+                            "title": extract_title(raw_html_first_page, normalized_url),
                             "backend": "direct_http",
                             "status": "success",
                             "pages_harvested": len(content_parts),

@@ -25,6 +25,12 @@ ARTICLE_HTML = "<html><body><article><p>" + (
     "Sepak bola Indonesia berkembang pesat di kancah regional dan internasional. " * 6
     ) + "</p></article></body></html>"
 
+ARTICLE_HTML_WITH_TITLE = (
+    "<html><head><title>Persib Menang Lagi | example.com</title></head><body><article><p>"
+    + ("Sepak bola Indonesia berkembang pesat di kancah regional dan internasional. " * 6)
+    + "</p></article></body></html>"
+)
+
 
 class FakeCurlBackend:
     def __init__(self, responses):
@@ -83,6 +89,13 @@ class TestFetchArticleLadder(unittest.TestCase):
         self.assertEqual(res.backend, 'curl_impersonate')
         self.assertGreaterEqual(len(res.content), 150)
         self.assertEqual(channel.calls, 0)
+
+    def test_direct_success_fills_the_title_from_the_page(self):
+        curl = FakeCurlBackend([(200, ARTICLE_HTML_WITH_TITLE)])
+        channel = FakeChannel({'status': 'success', 'content': 'x' * 200})
+        res = self._run(curl, channel)
+        self.assertIsNone(res.reason)
+        self.assertEqual(res.title, 'Persib Menang Lagi')
 
     def test_blocked_status_retries_through_proxy(self):
         curl = FakeCurlBackend([(403, None), (200, ARTICLE_HTML)])
