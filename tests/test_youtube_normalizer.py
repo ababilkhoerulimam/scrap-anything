@@ -29,6 +29,38 @@ class TestBuildVideoRecord(unittest.TestCase):
         self.assertEqual(record['comment_count'], 2)
         self.assertEqual(record['status'], 'success')
 
+    def test_publish_date_and_schema_version_are_carried(self):
+        record = build_video_record(
+            'v1', 'https://youtu.be/v1', 'Judul', 'body', [], 'innertube_api',
+            publish_date='2026-11-01',
+        )
+        self.assertEqual(record['publish_date'], '2026-11-01')
+        self.assertEqual(record['schema_version'], 2)
+
+    def test_missing_publish_date_stays_empty_not_invented(self):
+        record = build_video_record('v1', 'https://youtu.be/v1', 'Judul', 'body', [], 'jina_reader')
+        self.assertEqual(record['publish_date'], '')
+
+
+class TestIsoDate(unittest.TestCase):
+    """The yt-dlp branch hands over YYYYMMDD, the player hands over ISO."""
+
+    def test_compact_date_becomes_iso(self):
+        from channels.social_youtube import _iso_date
+
+        self.assertEqual(_iso_date('20261101'), '2026-11-01')
+
+    def test_iso_date_passes_through(self):
+        from channels.social_youtube import _iso_date
+
+        self.assertEqual(_iso_date('2026-11-01T10:00:00-08:00'), '2026-11-01T10:00:00-08:00')
+
+    def test_unparseable_date_is_dropped(self):
+        from channels.social_youtube import _iso_date
+
+        self.assertEqual(_iso_date('3 minggu yang lalu'), '')
+        self.assertEqual(_iso_date(''), '')
+
 
 class TestReplyPageParser(unittest.TestCase):
     """Verifies replies parse from the modern payload and expose follow-up tokens."""

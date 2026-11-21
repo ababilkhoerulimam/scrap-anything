@@ -30,6 +30,9 @@ def build_comment(
     }
 
 
+SCHEMA_VERSION = 2
+
+
 def build_video_record(
     video_id: str,
     url: str,
@@ -37,13 +40,22 @@ def build_video_record(
     content: str,
     comments: List[Dict[str, Any]],
     backend: str,
+    publish_date: str = "",
 ) -> Dict[str, Any]:
-    """Builds the video record that carries its harvested comments."""
+    """Builds the video record that carries its harvested comments.
+
+    `publish_date` is copied as ISO 8601 from the player microformat; it is not
+    passed through normalize_timestamp, which would turn a date into a guess.
+    `schema_version` separates this generation from the 50 records written
+    before the field existed, without inferring it from the key set.
+    """
     return {
         "url": url,
         "video_id": video_id,
         "title": title or "",
         "content": content or "",
+        "publish_date": publish_date or "",
+        "schema_version": SCHEMA_VERSION,
         "comment_count": len(comments),
         "comments": comments,
         "backend": backend,

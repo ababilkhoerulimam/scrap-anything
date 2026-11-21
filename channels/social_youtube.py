@@ -22,6 +22,7 @@ from processors.youtube_normalizer import build_comment, build_video_record
 
 INNERTUBE_URL_SEARCH = "https://www.youtube.com/youtubei/v1/search"
 INNERTUBE_URL_NEXT = "https://www.youtube.com/youtubei/v1/next"
+INNERTUBE_URL_PLAYER = "https://www.youtube.com/youtubei/v1/player"
 logger = logging.getLogger("social_youtube")
 
 MAX_SEARCH_PAGES = 5
@@ -60,6 +61,34 @@ INNERTUBE_CLIENT = {
         }
     }
 }
+
+
+def _iso_date(value: str) -> str:
+    """Returns an ISO 8601 date from "20261101" or an already-ISO string."""
+    text = (value or "").strip()
+    if not text:
+        return ""
+    if re.fullmatch(r"\d{8}", text):
+        return f"{text[:4]}-{text[4:6]}-{text[6:]}"
+    if re.match(r"\d{4}-\d{2}-\d{2}", text):
+        return text
+    return ""
+
+
+def _player_publish_date(video_id: str) -> str:
+    """Reads the absolute publish date from the player microformat.
+
+    The watch page carries only a relative date ("3 minggu yang lalu"), which
+    cannot be compared across videos; the player request is the one place the
+    absolute date is available without a second HTML parse.
+    """
+    player = post_innertube(
+        INNERTUBE_URL_PLAYER, dict(INNERTUBE_CLIENT, videoId=video_id), timeout=12
+    )
+    if not player:
+        return ""
+    micro = player.get("microformat", {}).get("playerMicroformatRenderer", {})
+    return _iso_date(micro.get("publishDate") or micro.get("uploadDate") or "")
 
 
 def _find_continuation_token(node):
@@ -671,6 +700,7 @@ class YouTubeChannel(SportsChannel):
                         clean_news_text(description or title),
                         harvest.comments,
                         "innertube_api",
+                        publish_date=_player_publish_date(video_id),
                     )
                     record["stop_reason"] = harvest.stop_reason
                     record["truncated"] = harvest.stop_reason != STOP_EXHAUSTED
@@ -731,6 +761,9 @@ class YouTubeChannel(SportsChannel):
                             clean_news_text(info.get("description", "")),
                             parsed_comments,
                             "yt_dlp",
+                            publish_date=_iso_date(
+                                info.get("release_date") or info.get("upload_date") or ""
+                            ),
                         )
                 except Exception as exc:
                     logger.warning("[youtube] yt-dlp extract failed for %s: %s", video_id, exc)
