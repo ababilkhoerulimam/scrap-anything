@@ -38,6 +38,8 @@ STOP_NO_PROGRESS = "no_progress"
 STOP_REPEATED_TOKEN = "repeated_token"
 STOP_SAFETY_VALVE = "safety_valve"
 STOP_PAGE_ERROR = "page_error"
+STOP_BACKEND_CAP = "backend_cap"
+STOP_NO_COMMENT_SUPPORT = "no_comment_support"
 
 
 @dataclass
@@ -804,6 +806,11 @@ class YouTubeChannel(SportsChannel):
                             record["comments_total"]
                             and len(parsed_comments) < record["comments_total"]
                         )
+                        record["stop_reason"] = (
+                            STOP_BACKEND_CAP
+                            if max_comments and len(parsed_comments) >= max_comments
+                            else STOP_EXHAUSTED
+                        )
                         return record
                 except Exception as exc:
                     logger.warning("[youtube] yt-dlp extract failed for %s: %s", video_id, exc)
@@ -813,7 +820,7 @@ class YouTubeChannel(SportsChannel):
                 res = self.jina.read_markdown(url)
                 if res.get("status") == "success":
                     raw_content = res.get("content", "")
-                    return build_video_record(
+                    record = build_video_record(
                         video_id,
                         url,
                         res.get("title", ""),
@@ -821,5 +828,12 @@ class YouTubeChannel(SportsChannel):
                         [],
                         "jina_reader",
                     )
+                    # Jina returns markdown, not a comment payload: this backend
+                    # never had a comment section to exhaust.
+                    record["stop_reason"] = STOP_NO_COMMENT_SUPPORT
+                    record["comments_total"] = 0
+                    record["comments_collected"] = 0
+                    record["comments_truncated"] = False
+                    return record
 
         return {"url": url, "video_id": video_id, "status": "failed", "backend": "none", "content": ""}

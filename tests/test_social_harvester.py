@@ -39,6 +39,7 @@ class FakeYouTubeChannel:
             'comments': [{'id': f'{vid}_c{i}', 'text': 'komentar'} for i in range(self.comments_per_video)],
             'backend': 'innertube_api',
             'status': 'success',
+            'stop_reason': 'exhausted',
         }
 
 
@@ -259,6 +260,20 @@ class TestYouTubeVideoConcurrency(unittest.TestCase):
 
     def test_video_workers_defaults_to_four(self):
         self.assertEqual(YouTubeSocialConfig().video_workers, 4)
+
+    def test_a_missing_stop_reason_is_recorded_as_a_failure(self):
+        class NoReasonChannel(FakeYouTubeChannel):
+            def extract(self, url, config=None):
+                result = super().extract(url, config=config)
+                result.pop('stop_reason')
+                return result
+
+        res, frontier = self._run(self._cfg(video_workers=1), NoReasonChannel(['v1']))
+
+        self.assertEqual(res['videos'], 1)
+        self.assertIsNone(res['coverage'][0]['stop_reason'])
+        self.assertEqual(res['coverage'][0]['status'], 'unknown_stop_reason')
+        self.assertIn(('mark_failed', 'MainThread'), frontier.calls)
 
 
 if __name__ == "__main__":

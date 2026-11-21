@@ -181,18 +181,25 @@ def harvest_youtube(
             result["sport"] = cfg.topic.id
             records.append(result)
             comments = result.get("comments", [])
+            stop_reason = result.get("stop_reason")
             entry = {
                 "video_id": video_id,
                 "status": "success",
                 "comments": len(comments),
                 "replies": sum(len(c.get("replies", [])) for c in comments),
                 "pages": result.get("pages", 0),
-                "stop_reason": result.get("stop_reason", "exhausted"),
+                "stop_reason": stop_reason,
             }
             if result.get("truncated"):
                 truncated += 1
                 entry["status"] = "truncated"
-                frontier.mark_failed(video_id, error=f"truncated:{result.get('stop_reason')}")
+                frontier.mark_failed(video_id, error=f"truncated:{stop_reason}")
+            elif stop_reason is None:
+                # A backend that does not say why it stopped is a gap in the
+                # measurement. Reporting it as "exhausted" is how 48 of 50
+                # videos looked finished while their reason was unknown.
+                entry["status"] = "unknown_stop_reason"
+                frontier.mark_failed(video_id, error="unknown_stop_reason")
             else:
                 frontier.mark_completed(video_id)
             coverage.append(entry)
