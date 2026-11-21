@@ -570,11 +570,3 @@ social_channels:
       username: "rivannurmulki"
       sport: "volleyball"
       type: "influencer"
-
-ingestion_defaults:
-  max_articles_per_portal: 20
-  max_comments_per_video: 50
-  max_tweets_per_account: 30
-  scan_antibot_bytes: 4096
-  output_format: "jsonl"
-  raw_data_dir: "data/raw"

@@ -67,10 +67,9 @@ social:
       - "proliga voli"
     channels: []
     max_videos_per_run: 25
-    max_comments_per_video: null
+    max_comments_per_video: 200
     max_replies_per_comment: null
     max_runtime_seconds: null
-    max_seconds_per_video: null
     request_min_interval_ms: 250
     progress_every: 500
   twitter:

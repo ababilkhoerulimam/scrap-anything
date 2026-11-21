@@ -179,6 +179,10 @@ def harvest_youtube(
         nonlocal failed, truncated
         if result.get("status") == "success":
             result["sport"] = cfg.topic.id
+            # The cap belongs to the run, not to the video: without it two runs
+            # with different budgets produce coverage numbers that look
+            # comparable and are not.
+            result["comments_cap"] = cfg.social.youtube.max_comments_per_video
             records.append(result)
             comments = result.get("comments", [])
             stop_reason = result.get("stop_reason")

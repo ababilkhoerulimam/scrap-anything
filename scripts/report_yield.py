@@ -128,6 +128,18 @@ def news_report(raw_dir: Path) -> Dict[str, Any]:
     }
 
 
+def _cap_of(caps: Any) -> Any:
+    """Returns the single comment cap a topic was harvested with, or None.
+
+    A set of more than one value means the rows were written by runs with
+    different budgets, and the coverage percentages are not comparable.
+    """
+    known = {cap for cap in caps if cap is not None}
+    if len(known) == 1:
+        return known.pop()
+    return None if not known else sorted(known)
+
+
 def social_report(raw_dir: Path, platform: str) -> Dict[str, Any]:
     """Per-topic volume and stop reason distribution."""
     paths = sorted((raw_dir / platform).glob("*.jsonl"))
@@ -138,9 +150,10 @@ def social_report(raw_dir: Path, platform: str) -> Dict[str, Any]:
         total += 1
         topic = record.get("sport") or "unknown"
         entry = topics.setdefault(
-            topic, {"videos": 0, "comments": 0, "replies": 0, "stop_reasons": {}, "truncated": 0}
+            topic, {"videos": 0, "comments": 0, "replies": 0, "stop_reasons": {}, "truncated": 0, "caps": set()}
         )
         entry["videos"] += 1
+        entry["caps"].add(record.get("comments_cap"))
         entry["comments"] += len(record.get("comments") or [])
         entry["replies"] += int(record.get("replies_fetched") or 0)
         reason = record.get("stop_reason") or "unknown"
@@ -160,6 +173,7 @@ def social_report(raw_dir: Path, platform: str) -> Dict[str, Any]:
                 "comments_per_video": round(entry["comments"] / videos, 1),
                 "truncated_pct": round(entry["truncated"] * 100.0 / videos, 1),
                 "stop_reasons": entry["stop_reasons"],
+                "comments_cap": _cap_of(entry["caps"]),
             }
         )
     rows.sort(key=lambda row: -row["videos"])
@@ -198,6 +212,10 @@ def _print_social(report: Dict[str, Any], top: int) -> None:
     if reasons:
         print()
         print("stop reasons: " + ", ".join(f"{k}={v}" for k, v in sorted(reasons.items())))
+    caps = {row["topic"]: row.get("comments_cap") for row in report["topics"]}
+    if any(cap is not None for cap in caps.values()):
+        print()
+        print("comment cap: " + ", ".join(f"{topic}={cap}" for topic, cap in sorted(caps.items())))
 
 
 def frontier_report(db_path: str) -> Dict[str, Any]:

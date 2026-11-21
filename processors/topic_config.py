@@ -83,13 +83,12 @@ class YouTubeSocialConfig(BaseModel):
     max_comments_per_video: Optional[int] = Field(default=None, description="Cap on root comments per video, None for unlimited")
     max_replies_per_comment: Optional[int] = Field(default=None, description="Cap on replies per root comment, None for unlimited")
     max_runtime_seconds: Optional[int] = Field(default=None, description="Wall-clock budget per run, None for unlimited")
-    max_seconds_per_video: Optional[int] = Field(default=None, description="Soft stop per video, None for unlimited")
     video_workers: int = Field(default=4, ge=1, description="Videos harvested concurrently")
     request_min_interval_ms: int = Field(default=250, ge=0, description="Minimum gap between InnerTube requests")
     progress_every: int = Field(default=500, ge=1, description="Log progress every N comments")
     yt_dlp_max_comments: int = Field(default=20000, ge=1, description="Ceiling for the yt-dlp fallback, which buffers in memory")
 
-    @field_validator("max_comments_per_video", "max_replies_per_comment", "max_runtime_seconds", "max_seconds_per_video", mode="before")
+    @field_validator("max_comments_per_video", "max_replies_per_comment", "max_runtime_seconds", mode="before")
     @classmethod
     def _reject_zero_cap(cls, value: Any) -> Any:
         if value == 0:

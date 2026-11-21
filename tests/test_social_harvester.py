@@ -89,6 +89,26 @@ class TestSocialHarvester(unittest.TestCase):
         self.assertEqual(records[0]['sport'], 'sports')
         self.assertEqual(len(records[0]['comments']), 2)
 
+    def test_the_run_cap_is_written_onto_every_record(self):
+        cfg = TopicConfig.model_validate({
+            'topic': {'id': 'sports', 'name': 'Sports'},
+            'keywords': ['timnas'],
+            'social': {
+                'enabled': True,
+                'youtube': {'queries': ['timnas'], 'max_videos_per_run': 5, 'max_comments_per_video': 200},
+            },
+        })
+        channel = FakeYouTubeChannel(['v1'])
+        out_dir = self.root / 'youtube'
+        with patch.object(social_harvester, 'YOUTUBE_DIR', out_dir), \
+             patch.object(social_harvester, 'FRONTIER_TEMPLATE', str(self.root / '{topic}_{platform}.db')), \
+             patch.object(social_harvester, 'YouTubeChannel', return_value=channel), \
+             patch.object(social_harvester, 'refresh_client_version', return_value='2.0'):
+            social_harvester.harvest_youtube(cfg)
+
+        records = [json.loads(line) for line in (out_dir / 'sports.jsonl').read_text(encoding='utf-8').splitlines()]
+        self.assertEqual(records[0]['comments_cap'], 200)
+
     def test_youtube_second_run_skips_known_videos(self):
         channel = FakeYouTubeChannel(['v1'])
         out_dir = self.root / 'youtube'
