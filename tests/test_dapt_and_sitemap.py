@@ -347,6 +347,15 @@ class BackfillProcessItemTests(unittest.TestCase):
         self.assertEqual(sink.emitted[0]["quality"], "low")
         self.assertEqual(sink.emitted[0]["content_chars"], 20)
 
+    def test_the_fetched_title_beats_the_sitemap_candidate(self):
+        from processors.fetch_pipeline import FetchResult
+
+        sink = self._run(
+            FetchResult("x" * 20, "direct_http", None, "Judul dari halaman", "2026-01-01T00:00:00Z", 20, "ok")
+        )
+
+        self.assertEqual(sink.emitted[0]["title"], "Judul dari halaman")
+
     def test_failed_fetch_reports_the_reason_without_emitting(self):
         from processors.fetch_pipeline import FetchResult
 
@@ -389,6 +398,27 @@ class ChannelExtractRecordTests(unittest.TestCase):
         self.assertTrue(record["content"].startswith("Laga berjalan"))
         self.assertNotIn("Jakarta", record["content"])
         self.assertEqual(record["content_chars"], len(record["content"]))
+        self.assertEqual(record["title"], "Judul")
+
+    def test_the_extracted_title_beats_the_sitemap_candidate(self):
+        record, error = self._run({
+            "status": "success",
+            "content": "Laga berjalan sengit. " * 12,
+            "backend": "direct_http",
+            "title": "Judul dari halaman",
+        })
+
+        self.assertIsNone(error)
+        self.assertEqual(record["title"], "Judul dari halaman")
+
+    def test_the_sitemap_title_is_used_when_extraction_has_none(self):
+        record, error = self._run({
+            "status": "success",
+            "content": "Laga berjalan sengit. " * 12,
+            "backend": "direct_http",
+        })
+
+        self.assertIsNone(error)
         self.assertEqual(record["title"], "Judul")
 
     def test_a_page_that_is_only_a_dateline_fails_the_gate(self):

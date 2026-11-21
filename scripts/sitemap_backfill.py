@@ -844,7 +844,7 @@ def _channel_extract_record(
         return None, REASON_REJECTED
     record = build_news_record(
         url=cand["url"],
-        title=cand.get("title") or res.get("title"),
+        title=res.get("title") or cand.get("title"),
         published_date=cand.get("published_date") or res.get("published_date"),
         archive_date=cand.get("archive_date", ""),
         content=content,
@@ -878,7 +878,7 @@ def _backfill_process_item(
             return
         await sink.emit(build_news_record(
             url=url,
-            title=cand.get("title") or result.title,
+            title=result.title or cand.get("title"),
             published_date=cand.get("published_date") or result.published_date,
             archive_date=cand.get("archive_date", ""),
             content=result.content,
