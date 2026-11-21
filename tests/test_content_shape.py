@@ -12,6 +12,7 @@ from processors.content_shape import (
     PHOTO_CAPTION,
     READER_ENVELOPE,
     classify,
+    title_from_envelope,
     title_warning,
 )
 
@@ -111,6 +112,20 @@ class ClassifyTests(unittest.TestCase):
     def test_classify_is_deterministic(self):
         self.assertEqual(classify(AD_BODY), classify(AD_BODY))
         self.assertEqual(classify(CAPTION, "https://a"), classify(CAPTION, "https://b"))
+
+
+class TitleFromEnvelopeTests(unittest.TestCase):
+    def test_reads_the_title_line(self):
+        self.assertEqual(title_from_envelope(ENVELOPE), "Hasil PSS vs Borneo")
+
+    def test_returns_empty_without_an_envelope(self):
+        self.assertEqual(title_from_envelope("Judul: bukan envelope\n\nIsi berita."), "")
+        self.assertEqual(title_from_envelope(""), "")
+
+    def test_ignores_a_title_line_deep_in_the_body(self):
+        body = "Paragraf pertama.\n\n" + ("Isi. " * 400) + "\nTitle: Bukan Judul"
+
+        self.assertEqual(title_from_envelope(body), "")
 
 
 class TitleWarningTests(unittest.TestCase):

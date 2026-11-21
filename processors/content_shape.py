@@ -33,6 +33,22 @@ _PARAGRAPH_SPLIT = re.compile(r"\n\s*\n")
 _TAIL_CHARS = 120
 _TAIL_STRIP = " \t\r\n\xa0\u200b\u200e\u200f"
 
+# The envelope is a fixed header; a "Title:" line deep in the body is not it.
+_ENVELOPE_HEAD_CHARS = 2000
+_TITLE_LINE = re.compile(r"^[ \t]*Title:[ \t]*(.+?)[ \t]*$", re.MULTILINE)
+
+
+def title_from_envelope(content: str) -> str:
+    """Returns the Title: line of a reader envelope, or "" for anything else.
+
+    Only reads the head of the body and only when the envelope marker is there,
+    so an article that happens to contain "Title:" is left alone.
+    """
+    if not content or "URL Source:" not in content[:_ENVELOPE_HEAD_CHARS]:
+        return ""
+    match = _TITLE_LINE.search(content[:_ENVELOPE_HEAD_CHARS])
+    return match.group(1).strip() if match else ""
+
 
 def _tail(content: str) -> str:
     """Last 120 characters, entity-decoded so "&nbsp;" cannot hide a ")"."""

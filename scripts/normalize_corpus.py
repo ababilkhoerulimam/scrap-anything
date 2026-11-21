@@ -118,9 +118,11 @@ def iter_records(paths: Iterable[Path], limit: Optional[int] = None) -> Iterator
                 yield record
 
 
-def write_with_backup(path: Path, records: Iterable[Dict[str, Any]]) -> Path:
+def write_with_backup(
+    path: Path, records: Iterable[Dict[str, Any]], suffix: str = ".bak"
+) -> Path:
     """Writes records to a temp file beside the original, keeps a .bak, then replaces."""
-    backup = path.with_suffix(path.suffix + ".bak")
+    backup = path.with_suffix(path.suffix + suffix)
     shutil.copy2(path, backup)
     handle = tempfile.NamedTemporaryFile(
         "w",
