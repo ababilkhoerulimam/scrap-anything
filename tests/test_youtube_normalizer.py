@@ -62,6 +62,24 @@ class TestIsoDate(unittest.TestCase):
         self.assertEqual(_iso_date(''), '')
 
 
+class TestCommentPrecision(unittest.TestCase):
+    """The raw relative text is kept, and its coarseness is named."""
+
+    def test_weeks_are_day_precision(self):
+        record = build_comment('c1', 'a', 'x', '0', '3 minggu yang lalu')
+        self.assertEqual(record['published_relative'], '3 minggu yang lalu')
+        self.assertEqual(record['timestamp_precision'], 'day')
+
+    def test_hours_are_minute_precision(self):
+        self.assertEqual(build_comment('c1', 'a', 'x', '0', '2 jam yang lalu')['timestamp_precision'], 'minute')
+
+    def test_seconds_are_second_precision(self):
+        self.assertEqual(build_comment('c1', 'a', 'x', '0', '30 detik yang lalu')['timestamp_precision'], 'second')
+
+    def test_missing_time_has_no_precision(self):
+        self.assertEqual(build_comment('c1', 'a', 'x', '0', '')['timestamp_precision'], '')
+
+
 class TestReplyPageParser(unittest.TestCase):
     """Verifies replies parse from the modern payload and expose follow-up tokens."""
 

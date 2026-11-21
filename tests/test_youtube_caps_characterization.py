@@ -150,6 +150,67 @@ class CommentBudgetTests(unittest.TestCase):
         self.assertEqual(len(replies), 20)
 
 
+class CommentTotalTests(unittest.TestCase):
+    """The coverage denominator arrives with the first comment page, not before."""
+
+    def test_the_record_carries_total_collected_and_truncation(self):
+        channel = YouTubeChannel()
+
+        def fake_post(endpoint, payload, timeout=12, use_jitter=False):
+            if endpoint.endswith("/player"):
+                return {}
+            if payload.get("videoId"):
+                return _watch_page("tok1")
+            if payload.get("continuation") == "tok1":
+                return {
+                    "onResponseReceivedEndpoints": [
+                        {
+                            "reloadContinuationItemsCommand": {
+                                "continuationItems": [
+                                    {
+                                        "commentsHeaderRenderer": {
+                                            "commentsCount": {"runs": [{"text": "489"}]}
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ],
+                    "frameworkUpdates": {
+                        "entityBatchUpdate": {
+                            "mutations": [
+                                {
+                                    "payload": {
+                                        "commentEntityPayload": {
+                                            "properties": {
+                                                "commentId": "c1",
+                                                "content": {"content": "isi"},
+                                                "publishedTime": "2 jam yang lalu",
+                                            },
+                                            "author": {"displayName": "a"},
+                                            "toolbar": {"likeCountNotliked": "3"},
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                }
+            return None
+
+        with patch("channels.social_youtube.post_innertube", side_effect=fake_post):
+            result = channel.extract(
+                "https://www.youtube.com/watch?v=abcdefghijk",
+                config={"social_youtube_backend": "innertube_api"},
+            )
+
+        self.assertEqual(result["comments_total"], 489)
+        self.assertEqual(result["comments_collected"], 1)
+        self.assertTrue(result["comments_truncated"])
+        self.assertEqual(result["comments"][0]["published_relative"], "2 jam yang lalu")
+        self.assertEqual(result["comments"][0]["timestamp_precision"], "minute")
+
+
 class PageErrorTests(unittest.TestCase):
     def test_page_error_still_returns_success(self):
         channel = YouTubeChannel()

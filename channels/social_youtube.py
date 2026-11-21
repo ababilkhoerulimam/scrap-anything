@@ -47,6 +47,7 @@ class CommentHarvest:
     stop_reason: str
     pages: int
     replies_fetched: int
+    comments_total: int = 0
 
 WEB_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
@@ -127,6 +128,30 @@ def _reply_meta(thread_renderer: Dict[str, Any]) -> Tuple[Optional[str], int]:
         if count:
             break
     return token, count
+
+
+def _comments_total(page_json: Dict[str, Any]) -> int:
+    """Returns the advertised comment total from a comment page, or 0.
+
+    The header arrives with the first comment page, not with the watch page, so
+    this is the only place the denominator of the coverage ratio exists.
+    """
+    for ep in page_json.get("onResponseReceivedEndpoints", []):
+        cmd = (
+            ep.get("reloadContinuationItemsCommand")
+            or ep.get("appendContinuationItemsCommand")
+            or ep.get("appendContinuationItemsAction")
+        )
+        if not cmd:
+            continue
+        for item in cmd.get("continuationItems", []):
+            header = item.get("commentsHeaderRenderer")
+            if not header:
+                continue
+            count = header.get("commentsCount") or {}
+            text = "".join(run.get("text", "") for run in count.get("runs", []))
+            return parse_count(text)
+    return 0
 
 
 def _reply_meta_by_comment(page_json: Dict[str, Any]) -> Dict[str, Tuple[Optional[str], int]]:
@@ -576,6 +601,7 @@ class YouTubeChannel(SportsChannel):
         empty_pages = 0
         replies_fetched = 0
         stop_reason = STOP_EXHAUSTED
+        comments_total = 0
 
         while token:
             if deadline is not None and time.monotonic() >= deadline:
@@ -609,6 +635,8 @@ class YouTubeChannel(SportsChannel):
 
             remaining = None if max_comments is None else max_comments - len(collected)
             page_comments, next_token = self._parse_innertube_comments_page(page_json, remaining, seen_ids)
+            if pages == 1:
+                comments_total = _comments_total(page_json)
 
             for c in page_comments:
                 reply_tok = c.pop("_reply_token", None)
@@ -632,7 +660,7 @@ class YouTubeChannel(SportsChannel):
             if on_progress is not None:
                 on_progress({"comments": len(collected), "replies": replies_fetched, "pages": pages})
 
-        return CommentHarvest(collected, stop_reason, pages, replies_fetched)
+        return CommentHarvest(collected, stop_reason, pages, replies_fetched, comments_total)
 
     def extract(self, url: str, config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         """Extracts video details and top viewer comments with nested replies."""
@@ -703,6 +731,11 @@ class YouTubeChannel(SportsChannel):
                         publish_date=_player_publish_date(video_id),
                     )
                     record["stop_reason"] = harvest.stop_reason
+                    record["comments_total"] = harvest.comments_total
+                    record["comments_collected"] = len(harvest.comments)
+                    record["comments_truncated"] = bool(
+                        harvest.comments_total and len(harvest.comments) < harvest.comments_total
+                    )
                     record["truncated"] = harvest.stop_reason != STOP_EXHAUSTED
                     record["pages"] = harvest.pages
                     record["replies_fetched"] = harvest.replies_fetched
@@ -754,7 +787,7 @@ class YouTubeChannel(SportsChannel):
 
                         parsed_comments = top_comments[:max_comments]
 
-                        return build_video_record(
+                        record = build_video_record(
                             video_id,
                             url,
                             info.get("title", ""),
@@ -765,6 +798,13 @@ class YouTubeChannel(SportsChannel):
                                 info.get("release_date") or info.get("upload_date") or ""
                             ),
                         )
+                        record["comments_total"] = parse_count(info.get("comment_count"))
+                        record["comments_collected"] = len(parsed_comments)
+                        record["comments_truncated"] = bool(
+                            record["comments_total"]
+                            and len(parsed_comments) < record["comments_total"]
+                        )
+                        return record
                 except Exception as exc:
                     logger.warning("[youtube] yt-dlp extract failed for %s: %s", video_id, exc)
                     continue

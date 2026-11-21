@@ -1,9 +1,35 @@
 """Single mapping from YouTube payloads to video and comment records."""
 
+import re
 from typing import Any, Dict, List, Optional
 
 from processors.cleaner import clean_news_text, normalize_timestamp
 from processors.metrics import parse_count
+
+_SECOND_RE = re.compile(r"\d+\s*(?:detik|second)")
+_MINUTE_RE = re.compile(r"\d+\s*(?:menit|jam|minute|hour)")
+_ISO_SECOND_RE = re.compile(r"\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}:\d{2}", re.IGNORECASE)
+_ISO_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def timestamp_precision(raw: Optional[str]) -> str:
+    """Returns how coarse a source timestamp is: "second", "minute", or "day".
+
+    YouTube shows "3 minggu yang lalu" for most comments, so two comments with
+    the same relative text are not duplicates; they are a measurement limit.
+    Storing the precision keeps that visible after normalisation.
+    """
+    text = (raw or "").strip()
+    if not text:
+        return ""
+    lowered = text.lower()
+    if _SECOND_RE.search(lowered) or _ISO_SECOND_RE.match(lowered):
+        return "second"
+    if _MINUTE_RE.search(lowered):
+        return "minute"
+    if _ISO_DATE_RE.match(lowered):
+        return "day"
+    return "day"
 
 
 def build_comment(
@@ -25,6 +51,8 @@ def build_comment(
         "text": clean_news_text(text or ""),
         "likes": parse_count(likes),
         "timestamp": normalize_timestamp(published),
+        "published_relative": published or "",
+        "timestamp_precision": timestamp_precision(published),
         "reply_count": reply_count,
         "replies": [],
     }
