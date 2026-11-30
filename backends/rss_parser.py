@@ -9,7 +9,7 @@ import re
 import time
 from typing import List, Dict, Any, Tuple, Optional
 from email.utils import parsedate_to_datetime
-from datetime import datetime
+from datetime import datetime, timezone
 
 DEFAULT_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 
@@ -27,9 +27,7 @@ def clean_xml_text(text: str) -> str:
     """Strips CDATA markers, HTML tags, and trailing whitespace."""
     if not text:
         return ""
-    # Strip HTML tags
     cleaned = re.sub(r"<[^>]+>", "", text)
-    # Normalize whitespaces
     cleaned = re.sub(r"\s+", " ", cleaned).strip()
     return cleaned
 
@@ -37,7 +35,7 @@ def clean_xml_text(text: str) -> str:
 def normalize_pubdate(date_str: str) -> str:
     """Normalizes various RFC822 / ISO date strings into YYYY-MM-DD HH:MM:SS."""
     if not date_str:
-        return datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
     try:
         dt = parsedate_to_datetime(date_str)
         return dt.strftime("%Y-%m-%d %H:%M:%S")
@@ -46,7 +44,7 @@ def normalize_pubdate(date_str: str) -> str:
         match = re.search(r"(\d{4})[-/](\d{2})[-/](\d{2})", date_str)
         if match:
             return f"{match.group(1)}-{match.group(2)}-{match.group(3)} 00:00:00"
-        return datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+        return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _find_elem(parent: ET.Element, tags: List[str]) -> Optional[ET.Element]:

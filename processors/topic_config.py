@@ -1,5 +1,5 @@
 """
-Pydantic v2 Topic Configuration Schema and Validator for NNIH.
+Pydantic v2 Topic Configuration Schema and Validator for scrap-anything.
 Provides declarative validation, keyword extraction, and portal targeting.
 """
 

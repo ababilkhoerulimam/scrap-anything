@@ -13,15 +13,13 @@ processors/portal_catalog.wp_api_base_for.
 
 from __future__ import annotations
 
-import html as html_lib
 import json
-import re
 from typing import Any, Dict, Optional
 from urllib.parse import quote, urlparse
 
 from processors.cleaner import clean_news_text
+from processors.extraction_rules import _strip_tags
 
-_TAG_PATTERN = re.compile(r"<[^>]+>")
 _FIELDS = "content.rendered,title.rendered,link"
 
 
@@ -47,10 +45,6 @@ def endpoint_for(base_api: str, url: str) -> Optional[str]:
     if not base.endswith("/posts"):
         base = f"{base}/posts"
     return f"{base}?slug={quote(slug)}&_fields={_FIELDS}"
-
-
-def _strip_tags(raw: str) -> str:
-    return html_lib.unescape(_TAG_PATTERN.sub(" ", raw or ""))
 
 
 def parse_post_payload(body: bytes) -> Optional[Dict[str, str]]:

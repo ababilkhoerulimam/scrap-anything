@@ -1,5 +1,5 @@
 """
-Doctor Diagnostic Module for Indonesian Sports Scrapper.
+Doctor Diagnostic Module for scrap-anything.
 Mirrors Agent-Reach doctor pattern for zero-side-effect environment health checking.
 """
 
@@ -81,7 +81,7 @@ def run_doctor() -> Dict[str, Any]:
 def format_doctor_report(doc: Dict[str, Any]) -> str:
     """Formats diagnostic report as clean text."""
     lines = [
-        "Indonesian Sports Scrapper - Health Report",
+        "scrap-anything - Health Report",
         "Channel Availability:",
     ]
     for ch_name, info in doc.get("channels", {}).items():

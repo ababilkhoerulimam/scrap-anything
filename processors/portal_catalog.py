@@ -29,7 +29,6 @@ class ResolvedPortal:
         return self.domain.replace(".", "_").replace("-", "_")
 
 
-# Standard path constants
 CATALOG_PATH = Path("config/portals_catalog.json")
 FINGERPRINTS_PATH = Path("config/portal_fingerprints.json")
 
@@ -136,7 +135,6 @@ class PortalCatalogRegistry:
         )
 
 
-# Global catalog instance
 default_catalog = PortalCatalogRegistry()
 
 # Cache of domain -> WP-REST base. Populated lazily so importing this module stays cheap.
@@ -263,14 +261,12 @@ def resolve_topic_portals(
         for ex in cfg.portals.exclude:
             exclude_set.add(ex.strip().lower())
 
-        # Expand Presets
         for p_name in cfg.portals.presets:
             preset_domains = CATALOG_PRESETS.get(p_name.strip().lower(), [])
             for dom in preset_domains:
                 if dom not in exclude_set and dom not in resolved_map:
                     resolved_map[dom] = cat.resolve_domain(dom)
 
-        # Process Explicit Inclusions
         for inc in cfg.portals.include:
             if isinstance(inc, str):
                 dom = inc.strip().lower()

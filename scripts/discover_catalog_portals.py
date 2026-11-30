@@ -210,7 +210,6 @@ def run_catalog_discovery(
             except Exception as exc:
                 failures.append(_record_stage_failure("desk_scrape", domain, exc))
 
-        # Deduplicate within this portal run
         seen = set()
         unique_articles = []
         for a in discovered_articles:

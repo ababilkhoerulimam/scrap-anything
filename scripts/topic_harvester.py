@@ -1,5 +1,5 @@
 """
-Topic-Agnostic National News Intelligence Harvester (NNIH).
+Topic-agnostic harvesting engine for scrap-anything.
 Declarative crawling engine for Indonesian national intelligence topics.
 Leverages Pydantic v2 validation, 66-portal preset auto-routing,
 curl_cffi TLS JA4 impersonation, Inertia.js unpacking, and SQLite WAL frontier.
@@ -51,7 +51,7 @@ def generate_topic_template(topic_id: str, output_path: Optional[str] = None) ->
 
     template_content = f"""# ==============================================================================
 # Topic Configuration: {clean_id.upper()}
-# National News Intelligence Harvester (NNIH)
+# scrap-anything topic definition
 
 topic:
   id: "{clean_id}"
@@ -368,7 +368,6 @@ def harvest_topic(
             processes.append(p)
             p.start()
 
-        # Wait for worker processes to finish
         for p in processes:
             p.join()
 
@@ -482,7 +481,6 @@ def generate_topic_dapt_corpus(
                 if len(words) < min_words:
                     continue
 
-                # Hash deduplication
                 h = hash(content)
                 if h in seen_hashes:
                     continue
@@ -529,22 +527,18 @@ def list_available_topics() -> List[Dict[str, str]]:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="National News Intelligence Harvester (NNIH)")
+    parser = argparse.ArgumentParser(description="scrap-anything topic engine")
     subparsers = parser.add_subparsers(dest="action", help="Topic commands")
 
-    # init action
     init_parser = subparsers.add_parser("init", help="Generate starter topic configuration template")
     init_parser.add_argument("topic", help="Topic ID slug (e.g. karhutla, ikn, pemilu)")
     init_parser.add_argument("--output", "-o", default=None, help="Target YAML file path")
 
-    # validate action
     val_parser = subparsers.add_parser("validate", help="Validate topic configuration syntax and surface")
     val_parser.add_argument("topic", help="Topic ID or YAML file path")
 
-    # list action
     subparsers.add_parser("list", help="List all configured intelligence topics")
 
-    # harvest action
     harv_parser = subparsers.add_parser("harvest", help="Run discovery and extraction for topic")
     harv_parser.add_argument("--topic", "-t", required=True, help="Topic ID (e.g. karhutla)")
     harv_parser.add_argument("--days", "-d", type=int, default=365, help="Past days to crawl (default: 365)")
@@ -554,13 +548,11 @@ if __name__ == "__main__":
     harv_parser.add_argument("--stats", action="store_true", help="Display topic frontier stats")
     harv_parser.add_argument("--output", "-o", default=None, help="Output JSONL file path")
 
-    # export action
     exp_parser = subparsers.add_parser("export", help="Export harvested JSONL to Parquet/SQLite/DuckDB")
     exp_parser.add_argument("--topic", "-t", required=True, help="Topic ID")
     exp_parser.add_argument("--format", "-f", default="parquet", choices=["parquet", "sqlite", "duckdb"])
     exp_parser.add_argument("--output", "-o", default=None, help="Target export path")
 
-    # dapt action
     dapt_parser = subparsers.add_parser("dapt", help="Compile text corpus for NusaBERT DAPT MLM")
     dapt_parser.add_argument("--topic", "-t", required=True, help="Topic ID")
     dapt_parser.add_argument("--min-words", "-w", type=int, default=50, help="Minimum word count")

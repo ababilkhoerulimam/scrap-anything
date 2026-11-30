@@ -193,7 +193,6 @@ class YouTubeChannel(SportsChannel):
         return any(x in url_lower for x in ("youtube.com", "youtu.be", "@"))
 
     def check(self, config: Optional[Dict[str, Any]] = None) -> Tuple[str, str]:
-        # Test if yt-dlp is available locally
         yt_dlp_ok = False
         try:
             res = subprocess.run(["yt-dlp", "--version"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)

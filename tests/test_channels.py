@@ -115,11 +115,11 @@ class TestSportsChannels(unittest.TestCase):
         self.assertFalse(is_antibot_page(sample_clean))
 
     def test_clean_news_text(self):
-        raw = "Persib menang​ telak.\x00\x08\n\nBaca juga: Simak jadwal lengkap Liga 1\n\nHalaman selanjutnya..."
+        raw = "Persib menang\u200b telak.\x00\x08\n\nBaca juga: Simak jadwal lengkap Liga 1\n\nHalaman selanjutnya..."
         cleaned = clean_news_text(raw)
         self.assertNotIn("Baca juga", cleaned)
         self.assertNotIn("Halaman selanjutnya", cleaned)
-        self.assertNotIn("​", cleaned)
+        self.assertNotIn("\u200b", cleaned)
         self.assertNotIn("\x00", cleaned)
         self.assertIn("Persib menang telak.", cleaned)
 

@@ -3,7 +3,7 @@ requires = ["setuptools>=61.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "horus-news-harvester"
+name = "scrap-anything"
 version = "0.3.0"
 description = "Topic-Agnostic National News Intelligence Harvester for Indonesian Media"
 readme = "README.md"
@@ -54,3 +54,7 @@ all = [
 [project.scripts]
 horus = "cli:main"
 nnih = "cli:main"
+
+[tool.setuptools]
+py-modules = ["cli", "doctor"]
+packages = ["backends", "channels", "processors", "scripts"]

@@ -1,5 +1,5 @@
 """
-Command Line Interface for Indonesian Sports Scrapper.
+Command Line Interface for scrap-anything.
 Usage:
     python cli.py doctor
     python cli.py search --query "Dewa United" --sport football --limit 5
@@ -23,7 +23,7 @@ LEGACY_COMMANDS = {
 
 
 def warn_legacy(command: str) -> None:
-    """Announces that a pre-NNIH subcommand is on the removal path."""
+    """Announces that a pre-topic-engine subcommand is on the removal path."""
     if command not in LEGACY_COMMANDS:
         return
     replacement = LEGACY_COMMANDS[command]
@@ -34,26 +34,22 @@ def warn_legacy(command: str) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Indonesian Sports Multi-Channel Harvester")
+    parser = argparse.ArgumentParser(description="scrap-anything: topic-agnostic news and social discourse harvester")
     subparsers = parser.add_subparsers(dest="command", help="Available commands")
 
-    # doctor command
     doc_parser = subparsers.add_parser("doctor", help="Run health check on channels & dependencies")
     doc_parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
 
-    # search command
     search_parser = subparsers.add_parser("search", help="Search sports articles across channels")
     search_parser.add_argument("--query", "-q", required=True, help="Search keyword")
     search_parser.add_argument("--sport", "-s", default="football", choices=["football", "basketball", "badminton", "volleyball"])
     search_parser.add_argument("--limit", "-l", type=int, default=10, help="Max results")
     search_parser.add_argument("--channel", "-c", default="portal_news", help="Channel identifier")
 
-    # extract command
     extract_parser = subparsers.add_parser("extract", help="Extract cleaned content from URL")
     extract_parser.add_argument("--url", "-u", required=True, help="Target article URL")
     extract_parser.add_argument("--channel", "-c", default="portal_news", help="Channel identifier")
 
-    # sync-firefox-twitter command
     subparsers.add_parser("sync-firefox-twitter", help="Auto-extract Twitter session from local Firefox profile")
 
     domain_session_parser = subparsers.add_parser(
@@ -72,12 +68,10 @@ def main():
         help="User-Agent to store with the cookies (default: Chrome 124, matching curl_cffi)",
     )
 
-    # set-twitter-session command
     session_parser = subparsers.add_parser("set-twitter-session", help="Manually save Twitter auth_token and ct0 tokens")
     session_parser.add_argument("--auth-token", required=True, help="Twitter auth_token cookie")
     session_parser.add_argument("--ct0", required=True, help="Twitter ct0 CSRF cookie")
 
-    # harvest command
     harvest_parser = subparsers.add_parser("harvest", help="Run local sports harvest cycle across all channels")
     harvest_parser.add_argument("--limit", "-l", type=int, default=5, help="Items per target/keyword")
     harvest_parser.add_argument("--workers", "-w", type=int, default=5, help="Concurrent worker threads (default: 5)")
@@ -87,19 +81,16 @@ def main():
     harvest_parser.add_argument("--proxy", default=None, help="Direct HTTP proxy endpoint (e.g. http://user:pass@ip:port)")
     harvest_parser.add_argument("--proxies-file", default=None, help="Path to text file containing rotating proxy list")
 
-    # export command
     export_parser = subparsers.add_parser("export", help="Export raw JSONL data into high-performance SQLite, DuckDB, or Parquet datasets")
     export_parser.add_argument("--format", "-f", default="sqlite", choices=["sqlite", "duckdb", "parquet"], help="Analytical output format (default: sqlite)")
     export_parser.add_argument("--output", "-o", default=None, help="Output file/directory path")
     export_parser.add_argument("--raw-dir", default="data/raw", help="Base raw data directory (default: data/raw)")
     export_parser.add_argument("--channels", "-c", nargs="+", choices=["news", "youtube", "twitter"], default=None, help="Channels to export (default: all)")
 
-    # backup command
     backup_parser = subparsers.add_parser("backup", help="Create gzip compressed archive of datasets and sync to cloud storage")
     backup_parser.add_argument("--output-dir", "-o", default="data/backups", help="Destination backup directory (default: data/backups)")
     backup_parser.add_argument("--upload-url", "-u", default=None, help="Presigned S3/R2 PUT URL for automated cloud cold-storage sync")
 
-    # backfill command
     backfill_parser = subparsers.add_parser("backfill", help="Harvest historical football articles via XML sitemaps and archives")
     backfill_parser.add_argument(
         "--portal", "-p",
@@ -125,30 +116,24 @@ def main():
     backfill_parser.add_argument("--proxy", default=None, help="Direct HTTP proxy endpoint (e.g. http://user:pass@ip:port)")
     backfill_parser.add_argument("--proxies-file", default=None, help="Path to text file containing rotating proxy list")
 
-    # dapt-corpus command
     dapt_parser = subparsers.add_parser("dapt-corpus", help="Prepare clean text corpus from raw articles for NusaBERT DAPT MLM")
     dapt_parser.add_argument("--input", "-i", default="data/raw/news/football.jsonl", help="Input raw JSONL file")
     dapt_parser.add_argument("--output", "-o", default="data/processed/nusabert_football_dapt.txt", help="Output corpus .txt path")
     dapt_parser.add_argument("--min-words", "-w", type=int, default=50, help="Minimum words per article (default: 50)")
     dapt_parser.add_argument("--format", "-f", choices=["line", "document"], default="line", help="Layout format: 'line' or 'document' (default: line)")
 
-    # topic command (National News Intelligence Harvester)
-    topic_parser = subparsers.add_parser("topic", help="National News Intelligence Harvester (NNIH) topic operations")
+    topic_parser = subparsers.add_parser("topic", help="scrap-anything topic operations")
     topic_subparsers = topic_parser.add_subparsers(dest="topic_action", help="Topic actions")
 
-    # topic init
     t_init = topic_subparsers.add_parser("init", help="Generate starter topic configuration template")
     t_init.add_argument("topic", help="Topic ID slug (e.g. karhutla, ikn, pemilu)")
     t_init.add_argument("--output", "-o", default=None, help="Target YAML file path")
 
-    # topic validate
     t_val = topic_subparsers.add_parser("validate", help="Validate topic configuration syntax and portal surface")
     t_val.add_argument("topic", help="Topic ID or YAML file path")
 
-    # topic list
     topic_subparsers.add_parser("list", help="List all configured intelligence topics")
 
-    # topic harvest
     t_harv = topic_subparsers.add_parser("harvest", help="Run discovery and extraction for topic")
     t_harv.add_argument("--topic", "-t", required=True, help="Topic ID (e.g. karhutla)")
     t_harv.add_argument("--days", "-d", type=int, default=365, help="Past days to crawl (default: 365)")
@@ -160,19 +145,16 @@ def main():
     t_harv.add_argument("--stats", action="store_true", help="Display topic frontier stats")
     t_harv.add_argument("--output", "-o", default=None, help="Output JSONL file path")
 
-    # topic export
     t_exp = topic_subparsers.add_parser("export", help="Export harvested JSONL to Parquet/SQLite/DuckDB")
     t_exp.add_argument("--topic", "-t", required=True, help="Topic ID")
     t_exp.add_argument("--format", "-f", default="parquet", choices=["parquet", "sqlite", "duckdb"])
     t_exp.add_argument("--output", "-o", default=None, help="Target export path")
 
-    # topic dapt
     t_dapt = topic_subparsers.add_parser("dapt", help="Compile text corpus for NusaBERT DAPT MLM")
     t_dapt.add_argument("--topic", "-t", required=True, help="Topic ID")
     t_dapt.add_argument("--min-words", "-w", type=int, default=50, help="Minimum word count")
     t_dapt.add_argument("--output", "-o", default=None, help="Target .txt corpus file")
 
-    # topic social
     t_social = topic_subparsers.add_parser("social", help="Harvest YouTube and Twitter discussion for a topic")
     t_social.add_argument("--topic", "-t", required=True, help="Topic ID")
     t_social.add_argument("--platform", "-p", default="both", choices=["youtube", "twitter", "both"])
@@ -261,7 +243,7 @@ def main():
             print(f"[*] Loaded {loaded_cnt} rotating proxies from '{proxy_source}'")
 
         from scripts.topic_harvester import harvest_topic
-        print("[*] Notice: Legacy 'harvest' redirected to NNIH 2-Core Async Engine for topic 'sports'.")
+        print("[*] Notice: Legacy 'harvest' redirected to the topic harvest engine for topic 'sports'.")
         harvest_topic(
             topic_name="sports",
             limit=args.limit * 50,
@@ -359,7 +341,7 @@ def main():
 
     elif args.command == "dapt-corpus":
         from scripts.topic_harvester import generate_topic_dapt_corpus
-        print("[*] Notice: Legacy 'dapt-corpus' redirected to NNIH DAPT engine for topic 'sports'.")
+        print("[*] Notice: Legacy 'dapt-corpus' redirected to the topic DAPT engine for topic 'sports'.")
         res = generate_topic_dapt_corpus(
             topic_name="sports",
             min_words=args.min_words,

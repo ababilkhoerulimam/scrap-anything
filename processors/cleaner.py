@@ -27,7 +27,7 @@ ID_MONTHS = {
 
 
 # Zero-width unicode & control character patterns inspired by Scrapling AI-sanitizer
-ZERO_WIDTH_CHARS = re.compile(r"[​-‍﻿]")
+ZERO_WIDTH_CHARS = re.compile(r"[\u200b-\u200d\ufeff]")
 CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
 
@@ -55,15 +55,11 @@ def clean_news_text(raw_text: str) -> str:
     return text.strip()
 
 
-# --- article normalization (prototype, Change 4 step 2) ---------------------
-#
-# Ported from horus-graph `scripts/korpus_sumber.py` (`_TAK_TAMPAK`, `_DATELINE`,
-# `_BACA_JUGA`, `_JUDUL_BOILER`) with one addition: a bare city dateline such as
-# "Jakarta - ", which the original pattern does not catch and which is the
-# dominant form in this corpus.
-#
-# Additive: `clean_news_text` is unchanged, so nothing calls these functions
-# until a caller opts in. Numbers behind the rules: `_audit/horus_reuse.md`.
+# Article normalization, ported from horus-graph `scripts/korpus_sumber.py`
+# (`_TAK_TAMPAK`, `_DATELINE`, `_BACA_JUGA`, `_JUDUL_BOILER`) with one addition:
+# a bare city dateline such as "Jakarta - ", which the original pattern does
+# not catch and which is the dominant form in this corpus. Numbers behind the
+# rules: `_audit/horus_reuse.md`.
 
 # Bidi and word-joiner marks. `ZERO_WIDTH_CHARS` above already covers U+200B to
 # U+200D and U+FEFF; these are the ones it misses.

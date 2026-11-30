@@ -24,19 +24,18 @@
 ![Git](https://img.shields.io/badge/git-%23F05033.svg?style=for-the-badge&logo=git&logoColor=white)
 ![Markdown](https://img.shields.io/badge/markdown-%23000000.svg?style=for-the-badge&logo=markdown&logoColor=white)
 ![Pandas](https://img.shields.io/badge/pandas-%23150458.svg?style=for-the-badge&logo=pandas&logoColor=white)
-![NumPy](https://img.shields.io/badge/numpy-%23013243.svg?style=for-the-badge&logo=numpy&logoColor=white)
 
 ## Core Capabilities
 
 ### 1. Declarative Topic Taxonomy
 Define custom multi-axis monitoring configurations in YAML under `config/topics/<id>.yaml`. Topics specify keyword hierarchies, geographic boundaries, output destinations, and automated portal routing presets validated strictly through Pydantic v2.
 
-### 2. Fingerprinted 66-Portal Auto-Routing
-The crawler references `config/portal_fingerprints.json` to automatically discover XML sitemaps (including `.xml.gz` decompression) and direct WordPress REST API endpoints (`/wp-json/wp/v2/posts`) across national wire and regional publications:
+### 2. Cataloged 66-Portal Auto-Routing
+Topic presets resolve against the 66-outlet registry in `config/portals_catalog.json`. For the 45 outlets fingerprinted in `config/portal_fingerprints.json`, the crawler goes straight to known XML sitemaps (including `.xml.gz` decompression) and WordPress REST API endpoints (`/wp-json/wp/v2/posts`):
 * `national_wire`: Primary national news hubs including Antara, Detik, Kompas, CNN Indonesia, Tempo, Republika, Jawa Pos, and Tribunnews.
 * `regional_epicenters`: Regional newspapers and provincial leaders including Kalteng Pos, Riau Pos, Pontianak Post, Jambi Ekspres, Sumeks, BeritaJatim, Bali Post, and Niaga Asia.
 * `investigative_environment`: Specialized environmental investigative desks including Mongabay Indonesia, Betahita, Forest Digest, and Project Multatuli.
-* `all_66_catalog`: The comprehensive catalog of 66 fingerprinted Indonesian media outlets.
+* `all_66_catalog`: The full catalog of 66 Indonesian media outlets.
 
 ### 3. Rule-Based Extraction and Unpacking
 Generic HTML scrapers frequently lose article bodies when encountering complex JavaScript layouts. `scrap-anything` resolves this via two strategies configured in `config/extraction_rules.json`:
@@ -50,7 +49,7 @@ Beyond static news websites, `scrap-anything` ingests related public discourse f
 * Twitter / X GraphQL Gateway: Performs keyword search and handle timeline extraction through Twitter Web GraphQL APIs with automated session token extraction from local Firefox browser profiles.
 
 ### 5. Resilient Concurrency and Quality Control
-* Adaptive Domain Semaphores: Throttles requests to fragile self-hosted regional servers (such as local WordPress VPS sites) while allowing high-throughput enterprise CDNs to operate at full concurrency.
+* Per-Domain Throttling: Domains listed in `SLOW_PORTAL_DOMAINS` (self-hosted WordPress and low-resource VPS portals) get a fixed per-domain semaphore of 2 concurrent requests with a short delay after each, while CDN-backed portals run at the full socket concurrency.
 * Shape-Based Quality Tagging: Classifies each extracted body as an article, a reader envelope, a chrome-only page, a CDN error page, an ad-interleaved body, or a photo caption, and tags `quality` from that shape instead of its length. Rejected shapes (envelope, chrome, error page) never reach a record; they land on the frontier as `Content shape rejected` and are marked terminal.
 * Crash-Resilient SQLite WAL Frontier: Tracks pending, in-progress, completed, and failed URLs in dedicated SQLite databases with 60-second busy timeouts and batch commit buffering. Terminal failures (HTTP 404, rejected shape) are written once with `retry_count = 3` and are not handed out again.
 
@@ -60,22 +59,6 @@ Convert raw line-delimited JSONL feeds into optimized analytical storage formats
 * Apache Parquet: Compressed columnar files partitioned by sport or topic.
 * DuckDB: High-performance analytical database for ad-hoc SQL aggregation.
 * NusaBERT DAPT Corpus: Sanitized sentence-segmented text corpus for Domain-Adaptive Pretraining with masked language modeling.
-
-## Mathematical Formulation
-
-The extraction quality metric evaluates candidate articles based on character yield:
-
-$$
-\text{Yield Ratio} = \frac{\text{Extracted Narrative Characters}}{\text{Raw HTML Payload Bytes}}
-$$
-
-For domain concurrency control, the adaptive worker capacity dynamically scales per origin:
-
-$$
-C_{\text{domain}} = \min \left( C_{\text{max}}, \; \frac{W_{\text{active}}}{K_{\text{slow}}} \right)
-$$
-
-where $C_{\text{max}}$ is the process socket concurrency limit, $W_{\text{active}}$ represents the total active worker threads, and $K_{\text{slow}}$ denotes the concurrency dampening constant applied to low-resource VPS endpoints.
 
 ## Installation
 
@@ -88,6 +71,8 @@ git clone https://github.com/ababilkhoerulimam/scrap-anything.git
 cd scrap-anything
 pip install -e ".[all]"
 ```
+
+The install also registers `horus` and `nnih` as aliases for `python cli.py`. Run every command from the repository root: configuration (`config/`) and output (`data/`) paths are resolved relative to the working directory.
 
 ## CLI Usage Reference
 
@@ -178,6 +163,7 @@ scrap-anything/
 │   ├── twitter_graphql.py       Authenticated Twitter Web GraphQL client
 │   └── wordpress_rest.py        Native WordPress REST API post content reader
 ├── channels/
+│   ├── __init__.py              Channel registry (get_channel, get_all_channels)
 │   ├── base.py                  Channel contract and backend routing semantics
 │   ├── innertube.py             InnerTube client transport and request signing
 │   ├── portal_news.py           Web news parser and Inertia.js fast-path unpacker
@@ -187,6 +173,7 @@ scrap-anything/
 │   ├── extraction_rules.json    Verified domain XPath and Next.js extraction rules
 │   ├── portal_fingerprints.json Sitemaps and REST endpoint fingerprints for 45 outlets
 │   ├── portals_catalog.json     Comprehensive 66-portal metadata registry
+│   ├── sports_targets.yaml      Legacy sports target list (no runtime reader)
 │   └── topics/                  Declarative topic YAML definitions (karhutla, ikn, sports)
 ├── data/
 │   ├── raw/                     Standardized line-delimited JSONL feeds

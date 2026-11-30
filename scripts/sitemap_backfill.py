@@ -375,7 +375,6 @@ def parse_sitemap_xml(
     return articles, child_sitemaps
 
 
-# Type alias for clarity
 Tuple_Results = tuple[List[Dict[str, str]], List[str]]
 
 
@@ -384,13 +383,11 @@ def _regex_fallback_sitemap(xml_content: str, keywords: List[str]) -> Tuple_Resu
     articles = []
     child_sitemaps = []
 
-    # Check for sitemap locs
     sitemap_locs = re.findall(r"<sitemap>\s*<loc>(https?://[^<]+)</loc>", xml_content, re.IGNORECASE)
     if sitemap_locs:
         child_sitemaps.extend(sitemap_locs)
         return articles, child_sitemaps
 
-    # Extract <url> blocks
     url_blocks = re.findall(r"<url>(.*?)</url>", xml_content, re.DOTALL | re.IGNORECASE)
     for block in url_blocks:
         loc_m = re.search(r"<loc>(https?://[^<]+)</loc>", block, re.IGNORECASE)

@@ -362,5 +362,4 @@ class ResilientHttpClient:
         return int(resp.status_code), body, resp_headers
 
 
-# Singleton instance for simple import
 default_http_client = ResilientHttpClient()

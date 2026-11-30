@@ -1,13 +1,10 @@
 """Shared extraction ladder: direct fetch, proxy retry, channel fallback."""
 
 import asyncio
-from typing import NamedTuple, Optional
-from urllib.parse import urlparse
-
-from typing import Dict, Optional, Tuple
+from typing import Dict, NamedTuple, Optional, Tuple
 
 from backends.wordpress_rest import fetch_post_body
-from channels.portal_news import extract_clean_article_text, extract_title, is_cloudflare_challenge
+from channels.portal_news import _domain_of, extract_clean_article_text, extract_title, is_cloudflare_challenge
 from processors import session_store
 from processors.cleaner import normalize_article
 from processors.content_policy import REJECT, shape_decision
@@ -15,14 +12,6 @@ from processors.http_client import default_http_client
 from processors.record_writer import MIN_QUALITY_CHARS
 
 RETRY_STATUSES = (0, 202, 403, 429, 503)
-
-
-def _domain_of(url: str) -> str:
-    """Bare domain used for extraction rule lookup."""
-    try:
-        return urlparse(url).netloc.replace("www.", "").lower()
-    except Exception:
-        return ""
 
 
 # domain -> (cookies, user_agent) or None. Sessions are static for a run, and a

@@ -179,7 +179,6 @@ def main():
     print(f"[*] Starting fingerprint audit on {len(portals)} sports portals...")
 
     results = []
-    # 8 concurrent workers
     with ThreadPoolExecutor(max_workers=8) as executor:
         futures = {executor.submit(probe_portal, p): p for p in portals}
         for fut in as_completed(futures):
@@ -196,7 +195,6 @@ def main():
 
     print(f"\n[+] Audit finished! Saved {len(results)} fingerprints to {out_file}")
 
-    # Summary
     archetypes = {}
     for r in results:
         at = r["archetype"]

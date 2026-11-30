@@ -411,7 +411,6 @@ def is_cloudflare_challenge(status: int, html: str) -> bool:
     if any(marker in lower for marker in cf_markers):
         return True
 
-    # If status is 403 or 503 and page has minimal content with cloudflare mention
     if status in (403, 503) and ("cloudflare" in lower or len(html) < 2000):
         return True
 
@@ -573,7 +572,6 @@ class PortalNewsChannel(SportsChannel):
                         if clean_content:
                             content_parts.append(clean_content)
 
-                        # Discover next page link if article continues
                         next_url = find_next_page_url(html, current_url)
                         if next_url and next_url not in visited:
                             current_url = next_url
@@ -582,7 +580,6 @@ class PortalNewsChannel(SportsChannel):
 
                     if content_parts:
                         full_content = consolidate_article_pages(content_parts)
-                        # Detect if page is an unrendered JS / SPA shell
                         if raw_html_first_page and is_spa_skeleton(raw_html_first_page, full_content):
                             if "headless_browser" in backends_to_try and not (config and config.get("disable_headless")):
                                 res_headless = self.headless.extract(normalized_url)

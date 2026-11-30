@@ -83,7 +83,6 @@ def run_backup(
     """
     Executes full backup workflow: local gzip archiving + optional cloud sync.
     """
-    # Check env var for cloud upload URL if not explicitly provided
     target_url = upload_url or os.environ.get("BACKUP_S3_PRESIGNED_URL")
 
     try:
