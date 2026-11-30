@@ -1,8 +1,8 @@
 <div align="center">
-  <img src="logo.png" alt="Horus Logo" width="128" height="128">
+  <img src="logo.png" alt="scrap-anything Logo" width="128" height="128">
 
-  <h1>Horus News Harvester</h1>
-  <p><strong>Topic-Agnostic News Intelligence, Verification, and Multi-Modal Corpus Engine for Indonesian Media</strong></p>
+  <h1>scrap-anything</h1>
+  <p><strong>Topic-Agnostic News Intelligence, Social Discourse, and Multi-Modal Corpus Harvester</strong></p>
 
   <p align="center">
     <img src="https://img.shields.io/badge/Language-Python_3.9+-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python">
@@ -14,7 +14,7 @@
   </p>
 
   <p align="center">
-    A production-grade intelligence harvesting and data engineering platform built for NLP researchers, social network analysts, and computational journalists. Horus automates multi-portal news discovery across 66 fingerprinted Indonesian outlets, extracts clean long-form bodies via domain-specific rule matching and WordPress REST APIs, mines social discourse on YouTube and Twitter/X, enforces crash-proof SQLite WAL frontier queues, and exports downstream corpora to Parquet, DuckDB, SQLite, and NusaBERT DAPT formats.
+    A production-grade intelligence harvesting and data engineering platform (formerly <em>Horus News Harvester</em>) built for NLP researchers, social network analysts, and computational journalists. <strong>scrap-anything</strong> automates multi-portal news discovery across 66 cataloged Indonesian outlets, extracts clean long-form bodies via domain-specific rule matching and WordPress REST APIs, mines social discourse on YouTube and Twitter/X, enforces crash-proof SQLite WAL frontier queues, and exports downstream corpora to Parquet, DuckDB, SQLite, and NusaBERT DAPT formats.
   </p>
 </div>
 
@@ -39,13 +39,13 @@ The crawler references `config/portal_fingerprints.json` to automatically discov
 * `all_66_catalog`: The comprehensive catalog of 66 fingerprinted Indonesian media outlets.
 
 ### 3. Rule-Based Extraction and Unpacking
-Generic HTML scrapers frequently lose article bodies when encountering complex JavaScript layouts. Horus resolves this via two strategies configured in `config/extraction_rules.json`:
+Generic HTML scrapers frequently lose article bodies when encountering complex JavaScript layouts. `scrap-anything` resolves this via two strategies configured in `config/extraction_rules.json`:
 * Next.js Data Unpacking: Extracts raw JSON payloads directly from `__NEXT_DATA__` script blocks (such as Jawa Pos article state) with zero browser overhead.
 * Domain-Specific XPath Rules: Targeted DOM containers for high-traffic portals like Detik (`//article`) and Kompas (`//div[contains(@class,'read__content')]`), preventing fragment truncation and capturing full multi-thousand-character narratives.
 * WordPress REST Fast Path: Reads structured posts directly from REST endpoints, reducing payload size by over 80 percent compared to full HTML DOM rendering.
 
 ### 4. Multi-Channel Social Discourse Harvesting
-Beyond static news websites, Horus ingests related public discourse from social platforms:
+Beyond static news websites, `scrap-anything` ingests related public discourse from social platforms:
 * YouTube InnerTube Transport: Discovers topic-relevant videos and extracts deep nested comment threads and replies using authenticated InnerTube calls, SAPISIDHASH signing, configurable video concurrency, and request pacing.
 * Twitter / X GraphQL Gateway: Performs keyword search and handle timeline extraction through Twitter Web GraphQL APIs with automated session token extraction from local Firefox browser profiles.
 
@@ -84,8 +84,8 @@ where $C_{\text{max}}$ is the process socket concurrency limit, $W_{\text{active
 * Git
 
 ```bash
-git clone https://github.com/ababilkhoerulimam/horus-news-harvester.git
-cd horus-news-harvester
+git clone https://github.com/ababilkhoerulimam/scrap-anything.git
+cd scrap-anything
 pip install -e ".[all]"
 ```
 
@@ -168,7 +168,7 @@ python cli.py topic dapt --topic sports --min-words 50
 ## Repository Structure
 
 ```
-horus-news-harvester/
+scrap-anything/
 ├── backends/
 │   ├── curl_impersonate.py      Chrome 124 TLS JA4 impersonation with HTTP/2 keep-alive
 │   ├── firefox_cookies.py       Cross-platform Firefox browser profile cookie extractor
@@ -185,7 +185,7 @@ horus-news-harvester/
 │   └── social_youtube.py        YouTube video and nested reply harvester
 ├── config/
 │   ├── extraction_rules.json    Verified domain XPath and Next.js extraction rules
-│   ├── portal_fingerprints.json Sitemaps and REST endpoint fingerprints for 66 outlets
+│   ├── portal_fingerprints.json Sitemaps and REST endpoint fingerprints for 45 outlets
 │   ├── portals_catalog.json     Comprehensive 66-portal metadata registry
 │   └── topics/                  Declarative topic YAML definitions (karhutla, ikn, sports)
 ├── data/
@@ -196,6 +196,8 @@ horus-news-harvester/
 │   ├── backup.py                Cold storage backup and cloud archive sync
 │   ├── cleaner.py               Zero-width stripper, timestamp normalizer, and deduplicator
 │   ├── cli_support.py           Shared CLI proxy bootstrap helpers
+│   ├── content_policy.py        Shape-to-quality mapping and minimum body length gate
+│   ├── content_shape.py         Structural classifier for fetched bodies (article, envelope, chrome, error)
 │   ├── crawl_frontier.py        Resumable SQLite WAL queue with in-memory commit buffer
 │   ├── dapt.py                  NLP pretraining corpus formatter and text sanitizer
 │   ├── exporter.py              Analytical streaming exporter for SQLite, Parquet, and DuckDB
@@ -212,21 +214,23 @@ horus-news-harvester/
 │   ├── worker_loop.py           Multi-core async queue dispatch loop with domain semaphores
 │   └── youtube_normalizer.py    YouTube payload mapping to video and comment records
 ├── scripts/
+│   ├── backfill_titles.py       Backfill missing article titles from stored reader envelopes
 │   ├── bench_social.py          Throughput benchmark for the YouTube harvest path
 │   ├── bench_videos.py          Video-level concurrency benchmark for the YouTube harvester
 │   ├── discover_catalog_portals.py Catalog endpoint discovery and health auditor
 │   ├── fingerprint_portals.py   Fingerprint generator for Indonesian media outlets
+│   ├── normalize_corpus.py      Re-apply current cleaning and shape rules across saved JSONL corpora
 │   ├── probe_extraction.py      Live extraction probe for one domain's recent URLs
 │   ├── reharvest_low_quality.py Targeted reharvesting engine for truncated articles
 │   ├── report_yield.py          Harvest yield and content length analytical reporter
 │   ├── sitemap_backfill.py      Multi-process historical sitemap and date archive harvester
 │   ├── social_harvester.py      Social harvesting orchestrator for YouTube and Twitter
 │   └── topic_harvester.py       Topic-agnostic 2-core and 4-core multi-process harvester
-├── tests/                       Comprehensive test suite (274 unit and integration tests)
+├── tests/                       Comprehensive test suite (440 unit and integration tests)
 ├── cli.py                       Unified command line interface
 ├── CLAUDE.md                    Developer guidance and architectural invariants
 ├── doctor.py                    Dependency and channel health diagnostics
-├── logo.png                     Horus News Harvester visual emblem
+├── logo.png                     scrap-anything visual emblem
 └── pyproject.toml               PEP 621 package specification and entrypoint definitions
 ```
 
@@ -238,7 +242,7 @@ Execute the complete test suite:
 python -m unittest discover tests
 ```
 
-All 274 unit and integration tests must pass before committing changes.
+All 440 unit and integration tests must pass before committing changes.
 
 ## License
 
