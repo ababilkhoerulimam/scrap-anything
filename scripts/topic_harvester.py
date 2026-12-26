@@ -28,7 +28,7 @@ from processors.cleaner import clean_news_text
 from processors.content_policy import MIN_BODY_CHARS, warn_deprecated_quality_threshold
 from processors.crawl_frontier import CrawlFrontier
 from processors.cli_support import configure_proxy
-from processors.fetch_pipeline import fetch_article
+from processors.fetch_pipeline import EscalationBudget, fetch_article
 from processors.record_writer import MIN_QUALITY_CHARS, build_topic_record
 from processors.topic_config import TopicConfig, load_topic_config
 from processors.archive_registry import load_archive_registry
@@ -38,8 +38,8 @@ from processors.discovery import (
     discover_tag_pages,
     fetch_wordpress_rest_search,
 )
+from processors.domain_policy import DomainCircuitBreaker
 from processors.portal_catalog import probe_wp_rest, resolve_topic_portals, wp_api_base_for
-from processors.portal_pacing import SLOW_PORTAL_DOMAINS
 from processors.worker_loop import run_async_worker
 from scripts.sitemap_backfill import fetch_sitemap_urls
 
@@ -273,6 +273,8 @@ async def _async_crawl_worker_loop(
     channel = PortalNewsChannel()
     frontier = CrawlFrontier(db_path=db_path, batch_size=50)
     session = curl_backend.create_async_session()
+    breaker = DomainCircuitBreaker()
+    budget = EscalationBudget()
 
     async def _process_item(item: Dict[str, Any], sink) -> None:
         norm_url = normalize_portal_url(item["url"])
@@ -285,6 +287,8 @@ async def _async_crawl_worker_loop(
             min_content_length=MIN_BODY_CHARS,
             fallback_min_content_length=1,
             wp_api_base=wp_api_base_for(urlparse(norm_url).netloc.replace("www.", "")),
+            budget=budget,
+            breaker=breaker,
         )
         if result.content is None:
             await sink.fail(norm_url, result.reason)
@@ -315,7 +319,7 @@ async def _async_crawl_worker_loop(
             limit_per_worker=limit_per_worker,
             label=f"[Core-{worker_id}]",
             interleave=True,
-            slow_domains=SLOW_PORTAL_DOMAINS,
+            breaker=breaker,
         )
     finally:
         frontier.flush()

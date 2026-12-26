@@ -227,16 +227,12 @@ def main():
             print("    Make sure you have logged into x.com in Firefox.")
 
     elif args.command == "sync-firefox-session":
-        from backends.firefox_cookies import extract_cookies
         from processors import session_store
 
         for domain in args.domain:
-            found = extract_cookies([domain], names=args.names)
-            flat = {}
-            for host_cookies in found.values():
-                flat.update(host_cookies)
-            if flat and session_store.save(domain, flat, user_agent=args.user_agent):
-                print(f"[+] {len(flat)} cookies saved for {domain} -> {session_store.session_path(domain)}")
+            saved = session_store.refresh_from_firefox(domain, names=args.names, user_agent=args.user_agent)
+            if saved:
+                print(f"[+] {saved} cookies saved for {domain} -> {session_store.session_path(domain)}")
             else:
                 print(f"[!] No matching cookies for {domain} in Firefox profiles.")
 

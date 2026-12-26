@@ -34,7 +34,7 @@ from backends.curl_impersonate import CurlImpersonateBackend
 from backends.wordpress_rest import post_body_by_url
 from channels.portal_news import PortalNewsChannel, extract_clean_article_text
 from processors.content_policy import MIN_BODY_CHARS
-from processors.fetch_pipeline import fetch_article
+from processors.fetch_pipeline import EscalationBudget, fetch_article
 from processors.portal_catalog import wp_api_base_for
 
 DEFAULT_RAW_DIR = Path("data/raw")
@@ -166,6 +166,7 @@ def _run_ladder(urls: List[str], store: HtmlStore) -> int:
         curl = CurlImpersonateBackend()
         channel = PortalNewsChannel()
         session = curl.create_async_session()
+        budget = EscalationBudget()
         try:
             for url in urls:
                 result = await fetch_article(
@@ -176,6 +177,7 @@ def _run_ladder(urls: List[str], store: HtmlStore) -> int:
                     MIN_BODY_CHARS,
                     fallback_min_content_length=1,
                     html_source=store,
+                    budget=budget,
                 )
                 print(
                     f"url={url} | backend={result.backend} | label={result.label}"

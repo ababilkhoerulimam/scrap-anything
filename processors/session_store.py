@@ -9,7 +9,7 @@ must not log them.
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Sequence
 
 DEFAULT_SESSION_DIR = Path("config/sessions")
 
@@ -81,6 +81,29 @@ def load_user_agent(domain: str, directory: Optional[Path] = None) -> Optional[s
     except Exception:
         return None
     return None
+
+
+def refresh_from_firefox(
+    domain: str,
+    names: Optional[Sequence[str]] = None,
+    user_agent: Optional[str] = None,
+    directory: Optional[Path] = None,
+) -> int:
+    """Captures a domain's cookies from the local Firefox profile and stores them.
+
+    Returns the number of cookies saved, or 0 when Firefox has no matching
+    cookies or the write failed. Workers pick the new session up without a
+    restart because fetch_pipeline reloads a session file when its mtime changes.
+    """
+    from backends.firefox_cookies import extract_cookies
+
+    found = extract_cookies([domain], names=names)
+    flat: Dict[str, str] = {}
+    for host_cookies in found.values():
+        flat.update(host_cookies)
+    if not flat or not save(domain, flat, directory=directory, user_agent=user_agent):
+        return 0
+    return len(flat)
 
 
 def clear(domain: str, directory: Optional[Path] = None) -> bool:

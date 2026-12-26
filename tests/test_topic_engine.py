@@ -255,9 +255,10 @@ class TestDiscoveryConfig(unittest.TestCase):
 
 
 class TestHarvestWorkerWiring(unittest.TestCase):
-    def test_slow_domains_reach_worker_loop(self):
+    def test_domain_policy_reaches_worker_loop(self):
         import asyncio
         from unittest.mock import patch
+        from processors.domain_policy import DomainCircuitBreaker, policy_for
         from scripts import topic_harvester
 
         captured = {}
@@ -276,8 +277,9 @@ class TestHarvestWorkerWiring(unittest.TestCase):
                     concurrency=2,
                     limit_per_worker=5,
                 ))
-        self.assertEqual(captured.get("slow_domains"), topic_harvester.SLOW_PORTAL_DOMAINS)
-        self.assertIn("fajar.co.id", captured["slow_domains"])
+        self.assertIsInstance(captured.get("breaker"), DomainCircuitBreaker)
+        self.assertEqual(policy_for("fajar.co.id").concurrency, 2)
+        self.assertEqual(policy_for("fajar.co.id").delay, 0.08)
 
     def test_resume_resets_in_progress_before_workers_start(self):
         import asyncio

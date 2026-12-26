@@ -3,10 +3,11 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, Optional, Sequence
+from typing import Any, Awaitable, Callable, Dict, Optional
 from urllib.parse import urlparse
 
 from processors.crawl_frontier import interleave_by_portal
+from processors.domain_policy import DomainCircuitBreaker, default_circuit_breaker
 from processors.record_writer import JsonlSink
 
 logger = logging.getLogger("worker_loop")
@@ -25,37 +26,46 @@ async def run_async_worker(
     portal_filter: Optional[str] = None,
     interleave: bool = True,
     startup_stagger: float = 0.0,
-    slow_domains: Sequence[str] = (),
-    slow_domain_concurrency: int = 2,
-    slow_domain_delay: float = 0.08,
+    breaker: Optional[DomainCircuitBreaker] = None,
     claim: Optional[Callable[[int], list]] = None,
 ) -> int:
     """Claims frontier batches and dispatches them over an async worker pool.
 
     process_item receives one candidate and the sink, and is responsible for
     fetching it and emitting either a record or a failure. The loop owns batch
-    claiming, portal interleaving, per-domain throttling, and final flush.
+    claiming, portal interleaving, per-domain throttling from domain_policy,
+    and final flush. A tripped circuit breaker forces single-flight dispatch
+    with backoff delay for that domain until its cooldown expires.
     """
     part_path = Path(output_part_file)
     part_path.parent.mkdir(parents=True, exist_ok=True)
+    breaker = breaker or default_circuit_breaker
 
     with open(part_path, "a", encoding="utf-8") as out_f:
         sink = JsonlSink(out_f, frontier, label=label, output_name=part_path.name)
-        domain_semaphores: Dict[str, asyncio.Semaphore] = {}
+        domain_semaphores: Dict[tuple, asyncio.Semaphore] = {}
 
         async def dispatch(item: Dict[str, Any]) -> None:
-            if not slow_domains:
-                await process_item(item, sink)
-                return
             domain = urlparse(item.get("url", "")).netloc.replace("www.", "").lower()
-            if not any(s in domain for s in slow_domains):
+            policy = breaker.effective_policy(domain)
+            if policy.concurrency <= 0 and policy.delay <= 0:
                 await process_item(item, sink)
                 return
-            if domain not in domain_semaphores:
-                domain_semaphores[domain] = asyncio.Semaphore(slow_domain_concurrency)
-            async with domain_semaphores[domain]:
+            semaphore = None
+            if policy.concurrency > 0:
+                key = (domain, policy.concurrency)
+                semaphore = domain_semaphores.get(key)
+                if semaphore is None:
+                    semaphore = asyncio.Semaphore(policy.concurrency)
+                    domain_semaphores[key] = semaphore
+            if semaphore is not None:
+                async with semaphore:
+                    if policy.delay > 0:
+                        await asyncio.sleep(policy.delay)
+                    await process_item(item, sink)
+            else:
+                await asyncio.sleep(policy.delay)
                 await process_item(item, sink)
-                await asyncio.sleep(slow_domain_delay)
 
         async def consume(queue: asyncio.Queue) -> None:
             while True:

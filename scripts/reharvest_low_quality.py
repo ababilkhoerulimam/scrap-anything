@@ -34,7 +34,8 @@ if str(REPO_ROOT) not in sys.path:
 from backends.curl_impersonate import CurlImpersonateBackend
 from channels.portal_news import PortalNewsChannel
 from processors.cleaner import deduplicate_jsonl_file
-from processors.fetch_pipeline import fetch_article
+from processors.domain_policy import DomainCircuitBreaker
+from processors.fetch_pipeline import EscalationBudget, fetch_article
 from processors.portal_catalog import wp_api_base_for
 from processors.record_writer import MIN_QUALITY_CHARS
 
@@ -118,6 +119,8 @@ async def reharvest(
     session = curl_backend.create_async_session()
     semaphore = asyncio.Semaphore(concurrency)
     improved: List[Dict[str, Any]] = []
+    breaker = DomainCircuitBreaker()
+    budget = EscalationBudget()
 
     async def _one(original: Dict[str, Any]) -> None:
         url = original["url"]
@@ -131,6 +134,8 @@ async def reharvest(
                     min_content_length=min_content_length,
                     fallback_min_content_length=1,
                     wp_api_base=wp_api_base_for(urlparse(url).netloc.replace("www.", "")),
+                    budget=budget,
+                    breaker=breaker,
                 )
             except Exception as exc:
                 print(f"  ! {url}: {exc}", file=sys.stderr)

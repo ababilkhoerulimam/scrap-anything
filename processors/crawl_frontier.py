@@ -4,6 +4,7 @@ Tracks discovered candidate article URLs, crawl status (pending, in_progress, co
 and error states with WAL-mode concurrency for interrupted/crash-proof runs.
 """
 
+import re
 import sqlite3
 import threading
 from collections import defaultdict, deque
@@ -31,6 +32,29 @@ def is_terminal(reason: Optional[str]) -> bool:
     """True when retrying the same URL cannot change the outcome."""
     text = (reason or "").strip()
     return any(text.startswith(prefix) for prefix in TERMINAL_REASON_PREFIXES)
+
+
+def classify_failure(message: Optional[str]) -> str:
+    """Buckets a frontier error message into a stable observability key."""
+    text = (message or "").strip()
+    if not text:
+        return "unknown"
+    match = re.search(r"HTTP (\d{1,3})", text)
+    if match:
+        code = match.group(1)
+        return "timeout" if code == "0" else code
+    lower = text.lower()
+    if "timeout" in lower or "timed out" in lower:
+        return "timeout"
+    if text.startswith("Content length below"):
+        return "short"
+    if text.startswith("Content shape rejected"):
+        return "shape"
+    if text.startswith("Listing page URL"):
+        return "listing"
+    if text.startswith("Empty response body"):
+        return "empty"
+    return "other"
 
 
 class CrawlFrontier:
@@ -346,9 +370,22 @@ class CrawlFrontier:
                     totals[st] += cnt
                 totals["total"] += cnt
 
+            cur = conn.execute("""
+                SELECT portal, error_message, COUNT(*) as cnt
+                FROM crawl_frontier
+                WHERE status = 'failed'
+                GROUP BY portal, error_message;
+            """)
+            failure_reasons: Dict[str, Dict[str, int]] = {}
+            for row in cur.fetchall():
+                bucket = classify_failure(row["error_message"])
+                reasons = failure_reasons.setdefault(row["portal"], {})
+                reasons[bucket] = reasons.get(bucket, 0) + row["cnt"]
+
             return {
                 "totals": totals,
                 "portals": breakdown,
+                "failure_reasons": failure_reasons,
             }
 
     def close(self) -> None:

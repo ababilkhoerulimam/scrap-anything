@@ -36,9 +36,14 @@ from processors.crawl_frontier import (
     interleave_by_portal,
     is_terminal,
 )
-from processors.fetch_pipeline import REASON_REJECTED, REASON_TOO_SHORT, fetch_article
+from processors.domain_policy import DomainCircuitBreaker
+from processors.fetch_pipeline import (
+    EscalationBudget,
+    REASON_REJECTED,
+    REASON_TOO_SHORT,
+    fetch_article,
+)
 from processors.portal_catalog import wp_api_base_for
-from processors.portal_pacing import SLOW_PORTAL_DOMAINS
 from processors.http_client import default_http_client
 from processors.record_writer import build_news_record
 from processors.url_filters import is_listing_url
@@ -898,6 +903,8 @@ def _backfill_process_item(
     curl_backend,
     channel,
     min_content_length: int,
+    budget: Optional[EscalationBudget] = None,
+    breaker: Optional[DomainCircuitBreaker] = None,
 ):
     """Builds the fetch-and-record step shared by the core workers and the runner."""
 
@@ -911,6 +918,8 @@ def _backfill_process_item(
             norm_url,
             min_content_length=min_content_length,
             wp_api_base=wp_api_base_for(urlparse(norm_url).netloc.replace("www.", "")),
+            budget=budget,
+            breaker=breaker,
         )
         if result.content is None:
             await sink.fail(url, result.reason)
@@ -944,8 +953,12 @@ async def _async_backfill_worker_loop(
     channel = PortalNewsChannel()
     frontier = CrawlFrontier(frontier_db, batch_size=50)
     session = curl_backend.create_async_session()
+    breaker = DomainCircuitBreaker()
+    budget = EscalationBudget()
 
-    _process_item = _backfill_process_item(session, curl_backend, channel, min_content_length)
+    _process_item = _backfill_process_item(
+        session, curl_backend, channel, min_content_length, budget=budget, breaker=breaker
+    )
 
     try:
         await run_async_worker(
@@ -958,7 +971,7 @@ async def _async_backfill_worker_loop(
             label=f"[Core-{worker_id}]",
             portal_filter=portal_filter,
             startup_stagger=0.05,
-            slow_domains=SLOW_PORTAL_DOMAINS,
+            breaker=breaker,
         )
     finally:
         frontier.flush()
@@ -1179,8 +1192,12 @@ def run_sitemap_backfill(
             async def _async_backfill_runner():
                 nonlocal written_count
                 session = curl_backend.create_async_session()
+                breaker = DomainCircuitBreaker()
+                budget = EscalationBudget()
 
-                _process_item = _backfill_process_item(session, curl_backend, channel, min_content_length)
+                _process_item = _backfill_process_item(
+                    session, curl_backend, channel, min_content_length, budget=budget, breaker=breaker
+                )
 
                 pending = [batch]
 
@@ -1198,7 +1215,7 @@ def run_sitemap_backfill(
                         label="[+]",
                         portal_filter=portal_filter,
                         interleave=False,
-                        slow_domains=SLOW_PORTAL_DOMAINS,
+                        breaker=breaker,
                         claim=_claim,
                     )
                 finally:
