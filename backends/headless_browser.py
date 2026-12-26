@@ -7,10 +7,11 @@ Zero external library dependencies required (stdlib subprocess only).
 import os
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Dict, Any, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple
 
 from processors.cleaner import clean_news_text
 
@@ -20,6 +21,57 @@ SPA_INDICATORS = (
     r'window\.__INITIAL_STATE__',
     r'<noscript>.*?(?:enable javascript|perlu mengaktifkan javascript).*?</noscript>',
 )
+
+
+def _kill_tree(pid: int) -> None:
+    """Kills a browser process and its helpers so no orphan holds output handles."""
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            pass
+        return
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def _run_browser(cmd: List[str], timeout: int) -> Tuple[int, str, bool]:
+    """Runs the browser with file-backed output; returns (returncode, stdout, timed_out).
+
+    Chrome spawns crashpad/storage helpers that inherit stdout/stderr. With
+    PIPE handles a killed main process leaves the pipe open and communicate()
+    waits forever; temp files cannot be held open that way, and a timeout kills
+    the whole process tree.
+    """
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as out_f, \
+            tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as err_f:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=out_f,
+            stderr=err_f,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=(os.name != "nt"),
+        )
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc.pid)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            return -1, "", True
+        out_f.seek(0)
+        return returncode, out_f.read(), False
 
 
 def is_spa_skeleton(html_content: str, text_content: str) -> bool:
@@ -93,7 +145,7 @@ class HeadlessBrowserBackend:
                 "error": "No Chromium executable available",
             }
 
-        with tempfile.TemporaryDirectory(prefix="crawler_chrome_") as tmp_user_data:
+        with tempfile.TemporaryDirectory(prefix="crawler_chrome_", ignore_cleanup_errors=True) as tmp_user_data:
             # ponytail: Anti-bot stealth args inspired by Scrapling.
             # Omit --disable-extensions (flagged by Cloudflare WAF as automation signal).
             # Add AutomationControlled suppression to unset navigator.webdriver.
@@ -109,6 +161,8 @@ class HeadlessBrowserBackend:
                 "--disable-translate",
                 "--mute-audio",
                 "--no-first-run",
+                "--disable-crash-reporter",
+                "--disable-breakpad",
                 "--password-store=basic",
                 "--disable-search-engine-choice-screen",
                 "--disable-blink-features=AutomationControlled",
@@ -119,27 +173,24 @@ class HeadlessBrowserBackend:
             ]
 
             try:
-                # ponytail: 15s execution timeout with auto-kill to prevent runaway browser zombie processes.
-                proc = subprocess.run(
-                    cmd,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=self.timeout,
-                )
-
-                if proc.returncode != 0:
+                returncode, html, timed_out = _run_browser(cmd, self.timeout)
+                if timed_out:
                     return {
                         "url": clean_url,
                         "content": "",
                         "status": "failed",
                         "backend": self.name,
-                        "error": f"Browser process returned exit code {proc.returncode}",
+                        "error": f"Rendering timed out after {self.timeout}s",
+                    }
+                if returncode != 0:
+                    return {
+                        "url": clean_url,
+                        "content": "",
+                        "status": "failed",
+                        "backend": self.name,
+                        "error": f"Browser process returned exit code {returncode}",
                     }
 
-                html = proc.stdout
                 html_no_scripts = re.sub(
                     r"<(?:script|style|noscript|header|footer|nav|aside)[^>]*>.*?</(?:script|style|noscript|header|footer|nav|aside)>",
                     " ",
@@ -157,14 +208,6 @@ class HeadlessBrowserBackend:
                     "rendered_html_length": len(html),
                 }
 
-            except subprocess.TimeoutExpired:
-                return {
-                    "url": clean_url,
-                    "content": "",
-                    "status": "failed",
-                    "backend": self.name,
-                    "error": f"Rendering timed out after {self.timeout}s",
-                }
             except Exception as e:
                 return {
                     "url": clean_url,

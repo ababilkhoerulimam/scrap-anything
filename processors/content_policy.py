@@ -8,6 +8,7 @@ from processors.content_shape import (
     ARTICLE,
     CHROME_ONLY,
     ERROR_PAGE,
+    LISTING_PAGE,
     PHOTO_CAPTION,
     READER_ENVELOPE,
     classify,
@@ -29,6 +30,7 @@ QUALITY_FOR_LABEL = {
     READER_ENVELOPE: REJECT,
     CHROME_ONLY: REJECT,
     ERROR_PAGE: REJECT,
+    LISTING_PAGE: REJECT,
     AD_INTERLEAVED: LOW,
     PHOTO_CAPTION: LOW,
     ARTICLE: OK,
@@ -58,7 +60,11 @@ def warn_deprecated_quality_threshold(value: int, source: str) -> None:
     )
 
 
-def shape_decision(content: str, url: str = "") -> Tuple[str, str, str]:
+def shape_decision(
+    content: str,
+    url: str = "",
+    paragraph_ratio=None,
+) -> Tuple[str, str, str]:
     """Returns (label, quality, reason) for one fetched body."""
-    label, reason = classify(content, url)
+    label, reason = classify(content, url, paragraph_ratio=paragraph_ratio)
     return label, QUALITY_FOR_LABEL[label], reason

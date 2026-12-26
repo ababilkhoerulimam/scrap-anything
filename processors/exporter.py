@@ -8,6 +8,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any, Dict, Generator, List, Optional
 
 from processors.cleaner import normalize_timestamp
@@ -446,3 +447,162 @@ def run_export(
     """Convenience functional interface for CLI and test runners."""
     exporter = SportsAnalyticsExporter(raw_data_dir=raw_data_dir, analytics_dir=analytics_dir)
     return exporter.export(format_type=format_type, output_path=output_path, channels=channels)
+
+
+TOPIC_ARTICLE_COLUMNS = (
+    "url", "title", "content", "topic", "portal", "publish_date",
+    "archive_date", "backend", "quality", "content_chars", "harvested_at",
+    "discovery_source", "date_status", "schema_version",
+)
+
+_TOPIC_ARTICLES_SCHEMA = """
+    CREATE TABLE articles (
+        url TEXT PRIMARY KEY,
+        title TEXT,
+        content TEXT,
+        topic TEXT,
+        portal TEXT,
+        publish_date TEXT,
+        archive_date TEXT,
+        backend TEXT,
+        quality TEXT,
+        content_chars INTEGER,
+        harvested_at TEXT,
+        discovery_source TEXT,
+        date_status TEXT,
+        schema_version INTEGER
+    );
+"""
+
+_TOPIC_ARTICLES_UPSERT = """
+    INSERT INTO articles
+    (url, title, content, topic, portal, publish_date, archive_date, backend,
+     quality, content_chars, harvested_at, discovery_source, date_status, schema_version)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(url) DO UPDATE SET
+        title = excluded.title,
+        content = excluded.content,
+        topic = excluded.topic,
+        portal = excluded.portal,
+        publish_date = excluded.publish_date,
+        archive_date = excluded.archive_date,
+        backend = excluded.backend,
+        quality = excluded.quality,
+        content_chars = excluded.content_chars,
+        harvested_at = excluded.harvested_at,
+        discovery_source = excluded.discovery_source,
+        date_status = excluded.date_status,
+        schema_version = excluded.schema_version
+    WHERE length(excluded.content) > length(articles.content)
+"""
+
+
+def _topic_rows(input_path: Path) -> Generator[tuple, None, None]:
+    for item in SportsAnalyticsExporter._stream_jsonl(input_path):
+        url = item.get("url")
+        if not url:
+            continue
+        content = item.get("content") or ""
+        try:
+            chars = int(item.get("content_chars") or len(content))
+        except (TypeError, ValueError):
+            chars = len(content)
+        try:
+            version = int(item.get("schema_version") or 0)
+        except (TypeError, ValueError):
+            version = 0
+        yield (
+            url,
+            item.get("title") or "",
+            content,
+            item.get("topic") or "",
+            item.get("portal") or item.get("source") or "",
+            item.get("publish_date") or item.get("published_date") or "",
+            item.get("archive_date") or "",
+            item.get("backend") or "",
+            item.get("quality") or "",
+            chars,
+            item.get("harvested_at") or "",
+            item.get("discovery_source") or "",
+            item.get("date_status") or "",
+            version,
+        )
+
+
+def _build_topic_sqlite(input_path: Path, db_path: Path, batch_size: int = 2000) -> int:
+    with connect_wal(db_path) as conn:
+        conn.execute("DROP TABLE IF EXISTS articles;")
+        conn.execute(_TOPIC_ARTICLES_SCHEMA)
+        batch = []
+        for row in _topic_rows(input_path):
+            batch.append(row)
+            if len(batch) >= batch_size:
+                conn.executemany(_TOPIC_ARTICLES_UPSERT, batch)
+                batch.clear()
+        if batch:
+            conn.executemany(_TOPIC_ARTICLES_UPSERT, batch)
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_art_portal ON articles(portal);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_art_topic ON articles(topic);")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_art_pub ON articles(publish_date);")
+        return conn.execute("SELECT COUNT(*) FROM articles").fetchone()[0]
+
+
+def export_topic_dataset(
+    input_path,
+    format_type: str = "parquet",
+    output_path: Optional[str] = None,
+    topic_id: str = "",
+    analytics_dir: str = "data/analytics",
+) -> Dict[str, Any]:
+    """Exports one topic JSONL file to SQLite, DuckDB, or Parquet with one schema."""
+    source = Path(input_path)
+    if not source.exists():
+        return {"status": "error", "message": f"Input file not found: {source}"}
+    fmt = (format_type or "").lower()
+    if fmt not in {"sqlite", "duckdb", "parquet"}:
+        return {"status": "error", "message": f"Unsupported format: {format_type}"}
+    name = topic_id or source.stem
+    if output_path:
+        target = Path(output_path)
+    elif fmt == "sqlite":
+        target = Path(analytics_dir) / f"{name}.db"
+    elif fmt == "duckdb":
+        target = Path(analytics_dir) / f"{name}.duckdb"
+    else:
+        target = Path(analytics_dir) / "parquet" / f"{name}.parquet"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target.parent) as directory:
+        staging = Path(directory) / "topic.db"
+        count = _build_topic_sqlite(source, staging)
+        if count == 0:
+            return {"status": "warn", "message": "No records to export"}
+        if fmt == "sqlite":
+            staging.replace(target)
+        elif fmt == "duckdb":
+            try:
+                import duckdb
+            except ImportError:
+                return {"status": "error", "message": "duckdb library not installed"}
+            staging_sql = str(staging).replace("'", "''")
+            dconn = duckdb.connect(str(target))
+            try:
+                dconn.execute("INSTALL sqlite; LOAD sqlite;")
+                dconn.execute(f"ATTACH '{staging_sql}' AS raw_sqlite (TYPE SQLITE);")
+                dconn.execute(
+                    "CREATE OR REPLACE TABLE articles AS SELECT * FROM raw_sqlite.articles;"
+                )
+                dconn.execute("DETACH raw_sqlite;")
+            finally:
+                dconn.close()
+        else:
+            try:
+                import pandas as pd
+            except ImportError:
+                return {"status": "error", "message": "pandas package is not installed"}
+            conn = sqlite3.connect(str(staging))
+            try:
+                df = pd.read_sql_query("SELECT * FROM articles", conn)
+            finally:
+                conn.close()
+            df[list(TOPIC_ARTICLE_COLUMNS)].to_parquet(target, index=False)
+    return {"status": "success", "count": count, "target": str(target), "format": fmt}

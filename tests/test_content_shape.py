@@ -1,13 +1,16 @@
 """Tests for the content-shape rules and their quality mapping."""
 
 import unittest
+from pathlib import Path
 
+from channels.portal_news import extract_clean_article_text, paragraph_text_ratio
 from processors.content_policy import LOW, OK, QUALITY_FOR_LABEL, REJECT, shape_decision
 from processors.content_shape import (
     AD_INTERLEAVED,
     ARTICLE,
     CHROME_ONLY,
     ERROR_PAGE,
+    LISTING_PAGE,
     MISSING_TITLE,
     PHOTO_CAPTION,
     READER_ENVELOPE,
@@ -15,6 +18,9 @@ from processors.content_shape import (
     title_from_envelope,
     title_warning,
 )
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+TAG_URL = "https://www.tvonenews.com/tag/andi-amran-sulaiman"
 
 ENVELOPE = (
     "Title: Hasil PSS vs Borneo\n"
@@ -140,7 +146,7 @@ class TitleWarningTests(unittest.TestCase):
 
 class ShapeDecisionTests(unittest.TestCase):
     def test_every_label_maps_to_a_quality(self):
-        for label in (READER_ENVELOPE, CHROME_ONLY, ERROR_PAGE, AD_INTERLEAVED, PHOTO_CAPTION, ARTICLE):
+        for label in (READER_ENVELOPE, CHROME_ONLY, ERROR_PAGE, AD_INTERLEAVED, PHOTO_CAPTION, LISTING_PAGE, ARTICLE):
             with self.subTest(label=label):
                 self.assertIn(QUALITY_FOR_LABEL[label], (REJECT, LOW, OK))
 
@@ -155,6 +161,52 @@ class ShapeDecisionTests(unittest.TestCase):
 
     def test_article_is_ok_however_short(self):
         self.assertEqual(shape_decision(PROSE), (ARTICLE, OK, "prose"))
+
+    def test_listing_page_is_reject(self):
+        self.assertEqual(shape_decision(LISTING_TEXT, paragraph_ratio=0.0), (LISTING_PAGE, REJECT, "listing_lines"))
+
+
+LISTING_TEXT = "\n".join(f"Headline pendek berita nomor {n}" for n in range(1, 10))
+
+
+class ListingPageTests(unittest.TestCase):
+    """Tag/listing pages: many short lines and (almost) no <p> text."""
+
+    def test_paragraph_text_ratio_of_html_without_paragraphs_is_zero(self):
+        self.assertEqual(paragraph_text_ratio("<html><body><div>teaser satu</div><div>dua</div></body></html>"), 0.0)
+        self.assertEqual(paragraph_text_ratio(""), 0.0)
+
+    def test_paragraph_text_ratio_counts_paragraph_text(self):
+        html = "<html><body><p>Paragraf isi berita yang cukup panjang.</p><div>kecil</div></body></html>"
+        ratio = paragraph_text_ratio(html)
+        self.assertGreater(ratio, 0.7)
+        self.assertLessEqual(ratio, 1.0)
+
+    def test_listing_needs_both_low_ratio_and_short_lines(self):
+        self.assertEqual(classify(LISTING_TEXT, paragraph_ratio=0.0), (LISTING_PAGE, "listing_lines"))
+        self.assertEqual(classify(LISTING_TEXT, paragraph_ratio=0.2)[0], ARTICLE)
+        self.assertEqual(classify(LISTING_TEXT)[0], ARTICLE)
+        self.assertEqual(classify("\n".join(LISTING_TEXT.splitlines()[:7]), paragraph_ratio=0.0)[0], ARTICLE)
+
+    def test_long_line_prevents_listing_label(self):
+        long_listing = LISTING_TEXT + "\n" + "x" * 500
+        self.assertEqual(classify(long_listing, paragraph_ratio=0.0)[0], ARTICLE)
+
+    def test_tvonenews_tag_fixture_is_listing_page(self):
+        html = (FIXTURES / "tvonenews_tag.html").read_text(encoding="utf-8")
+        content = extract_clean_article_text(html, "tvonenews.com")
+        ratio = paragraph_text_ratio(html)
+
+        self.assertEqual(ratio, 0.0)
+        self.assertEqual(classify(content, TAG_URL, paragraph_ratio=ratio), (LISTING_PAGE, "listing_lines"))
+        self.assertEqual(shape_decision(content, TAG_URL, paragraph_ratio=ratio), (LISTING_PAGE, REJECT, "listing_lines"))
+
+    def test_article_page_with_paragraphs_is_not_listing(self):
+        html = "<html><body><p>" + PROSE + "</p><p>" + PROSE + "</p></body></html>"
+        content = extract_clean_article_text(html, "tvonenews.com")
+        ratio = paragraph_text_ratio(html)
+
+        self.assertEqual(classify(content, TAG_URL, paragraph_ratio=ratio)[0], ARTICLE)
 
 
 if __name__ == "__main__":

@@ -39,7 +39,9 @@ from processors.discovery import (
     fetch_wordpress_rest_search,
 )
 from processors.domain_policy import DomainCircuitBreaker
+from processors.dedup import content_key, merge_jsonl_files
 from processors.portal_catalog import probe_wp_rest, resolve_topic_portals, wp_api_base_for
+from processors.report import write_report
 from processors.worker_loop import run_async_worker
 from scripts.sitemap_backfill import fetch_sitemap_urls
 
@@ -299,7 +301,7 @@ async def _async_crawl_worker_loop(
             content=result.content,
             topic_id=topic_id,
             portal=portal,
-            publish_date=item.get("published_date", ""),
+            publish_date=item.get("published_date") or result.published_date or "",
             quality=result.quality,
             content_chars=result.content_chars,
             backend=result.backend or "",
@@ -447,24 +449,27 @@ def harvest_topic(
         for p in processes:
             p.join()
 
-        # Merge partition files into primary output file
-        merged_count = 0
-        with open(out_path, "a", encoding="utf-8") as main_out:
-            for p_file in part_files:
+        # Merge partition files into the primary output file, deduplicated
+        merge_stats = merge_jsonl_files([out_path] + part_files, out_path)
+        for p_file in part_files:
+            try:
                 if p_file.exists():
-                    with open(p_file, "r", encoding="utf-8") as pf:
-                        for line in pf:
-                            if line.strip():
-                                main_out.write(line)
-                                merged_count += 1
-                    try:
-                        p_file.unlink()
-                    except Exception:
-                        pass
-        logger.info(f"[+] Consolidated {merged_count} articles across {actual_cores} cores into '{out_path.name}'")
+                    p_file.unlink()
+            except Exception:
+                pass
+        logger.info(
+            f"[+] Consolidated {merge_stats['articles']} articles across {actual_cores} cores into '{out_path.name}' "
+            f"(url_dupes={merge_stats['url_dupes']}, content_dupes={merge_stats['content_dupes']})"
+        )
 
     frontier.flush()
     frontier.close()
+    if out_path.exists():
+        report = write_report(out_path, window_start, window_end)
+        logger.info(
+            f"[+] Report: {out_path.with_suffix('.report.json')} "
+            f"(articles={report['articles']}, content_dupes={report['content_dupes']})"
+        )
     logger.info(f"[*] Topic '{topic_id}' harvest session finished.")
 
 
@@ -473,58 +478,15 @@ def export_topic_dataset(
     format_type: str = "parquet",
     out_path: Optional[str] = None
 ) -> Dict[str, Any]:
-    """Exports harvested JSONL records into Parquet, SQLite, or DuckDB analytical formats."""
+    """Exports a topic JSONL through the shared analytical exporter."""
     cfg = load_topic_config(topic_name)
     input_file = cfg.get_output_path()
     if not input_file.exists():
         return {"status": "error", "message": f"Input file not found: {input_file}"}
-
-    records = []
-    with open(input_file, "r", encoding="utf-8", errors="replace") as f:
-        for line in f:
-            stripped = line.strip()
-            if stripped:
-                try:
-                    records.append(json.loads(stripped))
-                except Exception:
-                    pass
-
-    if not records:
-        return {"status": "warn", "message": "No records to export"}
-
-    import pandas as pd
-    df = pd.DataFrame(records)
-
-    target_fmt = format_type.lower()
-    if target_fmt == "parquet":
-        target = Path(out_path) if out_path else Path(f"data/analytics/parquet/{cfg.topic.id}.parquet")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        df.to_parquet(target, index=False)
-        return {"status": "success", "count": len(df), "target": str(target), "format": "parquet"}
-
-    elif target_fmt == "sqlite":
-        target = Path(out_path) if out_path else Path(f"data/analytics/{cfg.topic.id}.db")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        import sqlite3
-        with sqlite3.connect(target) as conn:
-            df.to_sql("articles", conn, if_exists="replace", index=False)
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_art_portal ON articles(portal);")
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_art_topic ON articles(topic);")
-        return {"status": "success", "count": len(df), "target": str(target), "format": "sqlite"}
-
-    elif target_fmt == "duckdb":
-        try:
-            import duckdb
-        except ImportError:
-            return {"status": "error", "message": "duckdb library not installed"}
-        target = Path(out_path) if out_path else Path(f"data/analytics/{cfg.topic.id}.duckdb")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        conn = duckdb.connect(str(target))
-        conn.execute("CREATE OR REPLACE TABLE articles AS SELECT * FROM df;")
-        conn.close()
-        return {"status": "success", "count": len(df), "target": str(target), "format": "duckdb"}
-
-    return {"status": "error", "message": f"Unsupported format: {format_type}"}
+    from processors.exporter import export_topic_dataset as export_topic_file
+    return export_topic_file(
+        input_file, format_type=format_type, output_path=out_path, topic_id=cfg.topic.id
+    )
 
 
 def generate_topic_dapt_corpus(
@@ -557,7 +519,7 @@ def generate_topic_dapt_corpus(
                 if len(words) < min_words:
                     continue
 
-                h = hash(content)
+                h = content_key(content)
                 if h in seen_hashes:
                     continue
                 seen_hashes.add(h)

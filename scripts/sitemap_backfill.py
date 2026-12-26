@@ -36,6 +36,7 @@ from processors.crawl_frontier import (
     interleave_by_portal,
     is_terminal,
 )
+from processors.dedup import merge_jsonl_files
 from processors.domain_policy import DomainCircuitBreaker
 from processors.fetch_pipeline import (
     EscalationBudget,
@@ -46,6 +47,7 @@ from processors.fetch_pipeline import (
 from processors.portal_catalog import wp_api_base_for
 from processors.http_client import default_http_client
 from processors.record_writer import build_news_record
+from processors.report import write_report
 from processors.url_filters import is_listing_url
 from processors.worker_loop import run_async_worker
 
@@ -1147,26 +1149,29 @@ def run_sitemap_backfill(
         for p in processes:
             p.join()
 
-        merged_count = 0
-        with open(out_path, "a", encoding="utf-8") as main_out:
-            for p_file in part_files:
+        existing = 0
+        if out_path.exists():
+            with open(out_path, "r", encoding="utf-8", errors="replace") as prior:
+                existing = sum(1 for line in prior if line.strip())
+        merge_stats = merge_jsonl_files([out_path] + part_files, out_path)
+        for p_file in part_files:
+            try:
                 if p_file.exists():
-                    with open(p_file, "r", encoding="utf-8") as pf:
-                        for line in pf:
-                            if line.strip():
-                                main_out.write(line)
-                                merged_count += 1
-                    try:
-                        p_file.unlink()
-                    except Exception:
-                        pass
-        written_count = merged_count
-        logger.info(f"[+] Consolidated {merged_count} articles across {actual_cores} cores into '{out_path.name}'")
+                    p_file.unlink()
+            except Exception:
+                pass
+        written_count = max(0, merge_stats["articles"] - existing)
+        logger.info(
+            f"[+] Consolidated {merge_stats['articles']} articles across {actual_cores} cores into '{out_path.name}' "
+            f"(url_dupes={merge_stats['url_dupes']}, content_dupes={merge_stats['content_dupes']})"
+        )
 
     else:
         batch = frontier.get_pending_batch(limit=batch_limit, portal=portal_filter)
         if not batch:
             summary = frontier.get_frontier_summary()
+            if out_path.exists():
+                write_report(out_path, start_date or "", end_date or "")
             return {
                 "status": "success",
                 "message": "No pending items in frontier queue.",
@@ -1265,6 +1270,7 @@ def run_sitemap_backfill(
                     pass
 
     summary = frontier.get_frontier_summary()
+    report = write_report(out_path, start_date or "", end_date or "") if out_path.exists() else {}
     return {
         "status": "success",
         "collected": written_count,
@@ -1272,4 +1278,5 @@ def run_sitemap_backfill(
         "new_candidates_added": new_candidates_added,
         "frontier_summary": summary,
         "output_file": str(out_path),
+        "report": str(out_path.with_suffix(".report.json")) if report else "",
     }

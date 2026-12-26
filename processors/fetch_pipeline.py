@@ -5,10 +5,17 @@ import time
 from typing import Dict, NamedTuple, Optional, Tuple
 
 from backends.wordpress_rest import fetch_post_body
-from channels.portal_news import _domain_of, extract_clean_article_text, extract_title, is_cloudflare_challenge
+from channels.portal_news import (
+    _domain_of,
+    extract_clean_article_text,
+    extract_title,
+    is_cloudflare_challenge,
+    paragraph_text_ratio,
+)
 from processors import session_store
 from processors.cleaner import clean_news_text, normalize_article
 from processors.content_policy import REJECT, shape_decision
+from processors.date_meta import published_date_from_html
 from processors.domain_policy import DomainCircuitBreaker, default_circuit_breaker
 from processors.http_client import default_http_client
 from processors.record_writer import MIN_QUALITY_CHARS
@@ -145,6 +152,7 @@ def _success(
     title: str = "",
     published_date: str = "",
     url: str = "",
+    paragraph_ratio: Optional[float] = None,
 ) -> FetchResult:
     """Builds a result carrying the body's shape label and quality.
 
@@ -153,7 +161,7 @@ def _success(
     bodies into the corpus; the caller keeps the reason so the frontier row
     says why the URL produced nothing.
     """
-    label, quality, _ = shape_decision(content, url)
+    label, quality, _ = shape_decision(content, url, paragraph_ratio=paragraph_ratio)
     if quality == REJECT:
         return FetchResult(None, backend, REASON_REJECTED, quality=REJECT, label=label)
     return FetchResult(content, backend, None, title, published_date, len(content), quality, label)
@@ -279,7 +287,14 @@ async def fetch_article(
         content = normalize_article(extract_clean_article_text(html, domain))
         if len(content) < min_content_length:
             return None
-        result = _success(content, backend, extract_title(html, url), url=url)
+        result = _success(
+            content,
+            backend,
+            extract_title(html, url),
+            published_date_from_html(html),
+            url=url,
+            paragraph_ratio=paragraph_text_ratio(html),
+        )
         if result.content is None:
             # A rejected shape means this rung produced no article, so the next
             # rung still gets a turn: an envelope comes from the fetch, not the URL.

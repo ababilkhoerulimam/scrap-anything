@@ -11,6 +11,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Generator, List, Optional, Set, Union
 
+from processors.dedup import content_key
+
 logger = logging.getLogger("processors.dapt")
 
 BOILERPLATE_PATTERNS = [
@@ -76,6 +78,11 @@ def stream_articles_from_jsonl(file_path: Path) -> Generator[Dict[str, Any], Non
                 continue
 
 
+def dedup_key(words: List[str]) -> str:
+    """Stable cross-process dedup key for a document's first 40 words."""
+    return content_key(" ".join(words[:40]))
+
+
 def build_dapt_corpus(
     input_paths: Optional[Union[List[Union[Path, str]], Path, str]] = None,
     output_path: Optional[Union[Path, str]] = None,
@@ -102,7 +109,7 @@ def build_dapt_corpus(
     min_words_limit = min_words if min_words is not None else min_word_count
     sep = "\n" if doc_format == "line" else doc_separator
 
-    seen_hashes: Set[int] = set()
+    seen_hashes: Set[str] = set()
 
     total_read = 0
     total_written = 0
@@ -127,7 +134,7 @@ def build_dapt_corpus(
                     continue
 
                 if dedup_content:
-                    chash = hash(" ".join(words[:40]))
+                    chash = dedup_key(words)
                     if chash in seen_hashes:
                         skipped_duplicate += 1
                         continue

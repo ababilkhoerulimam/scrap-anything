@@ -7,13 +7,14 @@ labelled both "low" purely by size.
 
 import html as html_lib
 import re
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 READER_ENVELOPE = "reader_envelope"
 CHROME_ONLY = "chrome_only"
 ERROR_PAGE = "error_page"
 AD_INTERLEAVED = "ad_interleaved"
 PHOTO_CAPTION = "photo_caption"
+LISTING_PAGE = "listing_page"
 ARTICLE = "article"
 MISSING_TITLE = "missing_title"
 
@@ -29,6 +30,13 @@ _AD_LINE_MIN = 3
 _CREDIT_TAIL = re.compile(r"\([A-Za-z]{2,6}\s*/\s*[^()]{2,40}\)$")
 _PHOTO_MAX_CHARS = 400
 _PHOTO_MAX_PARAGRAPHS = 1
+
+# A listing/tag page renders article cards, not prose: many short teaser lines
+# and no paragraph text in the HTML. Both must hold, so a real article whose
+# body happens to sit outside <p> tags is not rejected on line count alone.
+_LISTING_MIN_LINES = 8
+_LISTING_MAX_LINE_CHARS = 400
+_LISTING_MAX_PARAGRAPH_RATIO = 0.05
 _PARAGRAPH_SPLIT = re.compile(r"\n\s*\n")
 _TAIL_CHARS = 120
 _TAIL_STRIP = " \t\r\n\xa0\u200b\u200e\u200f"
@@ -63,7 +71,18 @@ def _paragraphs(content: str) -> List[str]:
     return [part.strip() for part in _PARAGRAPH_SPLIT.split(content.strip()) if part.strip()]
 
 
-def classify(content: str, url: str = "") -> Tuple[str, str]:
+def _listing_lines(content: str) -> bool:
+    lines = [line.strip() for line in content.splitlines() if line.strip()]
+    if len(lines) < _LISTING_MIN_LINES:
+        return False
+    return max(len(line) for line in lines) <= _LISTING_MAX_LINE_CHARS
+
+
+def classify(
+    content: str,
+    url: str = "",
+    paragraph_ratio: Optional[float] = None,
+) -> Tuple[str, str]:
     """Returns (label, reason). Pure: no I/O, no network, no state.
 
     The evaluation order is part of the contract. A CloudFront error page can
@@ -73,6 +92,10 @@ def classify(content: str, url: str = "") -> Tuple[str, str]:
     `url` is accepted but unread: photo captions may need a domain allowlist
     once the corpus control is measured, and adding the parameter later would
     change the signature twice.
+
+    `paragraph_ratio` is the share of visible page text inside <p> elements
+    (None when the caller has no HTML). A listing/tag page has many short
+    teaser lines and almost no paragraph text.
     """
     if not content or not content.strip():
         return CHROME_ONLY, "empty"
@@ -86,6 +109,12 @@ def classify(content: str, url: str = "") -> Tuple[str, str]:
         return CHROME_ONLY, "chrome_marker"
     if _count_ad_lines(content) >= _AD_LINE_MIN:
         return AD_INTERLEAVED, "ad_lines"
+    if (
+        paragraph_ratio is not None
+        and paragraph_ratio < _LISTING_MAX_PARAGRAPH_RATIO
+        and _listing_lines(content)
+    ):
+        return LISTING_PAGE, "listing_lines"
     if (
         len(content) < _PHOTO_MAX_CHARS
         and len(_paragraphs(content)) <= _PHOTO_MAX_PARAGRAPHS

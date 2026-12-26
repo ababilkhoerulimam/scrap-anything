@@ -356,6 +356,34 @@ def extract_clean_article_text(html: str, domain: Optional[str] = None) -> str:
     return clean_news_text(raw_text)
 
 
+_TAG_BLOCK_RE = re.compile(
+    r"<(script|style|noscript)\b[^>]*>.*?</\1\s*>", re.IGNORECASE | re.DOTALL
+)
+_P_TAG_RE = re.compile(r"<p\b[^>]*>(.*?)</p\s*>", re.IGNORECASE | re.DOTALL)
+_ANY_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _visible_text(fragment: str) -> str:
+    return " ".join(html_lib.unescape(_ANY_TAG_RE.sub(" ", fragment)).split())
+
+
+def paragraph_text_ratio(html: str) -> float:
+    """Share of visible page text that sits inside <p> elements.
+
+    Listing and tag pages render article cards as div/li blocks, so their
+    extracted text carries no paragraph prose even when the teaser lines are
+    long. Real article bodies sit in <p> tags and score well above zero.
+    """
+    if not html:
+        return 0.0
+    body = _TAG_BLOCK_RE.sub(" ", html)
+    total = len(_visible_text(body))
+    if not total:
+        return 0.0
+    paragraphs = sum(len(_visible_text(match.group(1))) for match in _P_TAG_RE.finditer(body))
+    return paragraphs / total
+
+
 def consolidate_article_pages(content_parts: List[str]) -> str:
     """
     Merges text from multiple paginated pages, stripping duplicate paragraphs

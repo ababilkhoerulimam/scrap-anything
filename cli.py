@@ -169,6 +169,10 @@ def main():
     t_dapt.add_argument("--min-words", "-w", type=int, default=50, help="Minimum word count")
     t_dapt.add_argument("--output", "-o", default=None, help="Target .txt corpus file")
 
+    t_merge = topic_subparsers.add_parser("merge", help="Merge topic JSONL datasets with URL and content dedup")
+    t_merge.add_argument("inputs", nargs="+", type=Path, help="Input JSONL files")
+    t_merge.add_argument("--output", "-o", required=True, type=Path, help="Merged output JSONL path")
+
     t_social = topic_subparsers.add_parser("social", help="Harvest YouTube and Twitter discussion for a topic")
     t_social.add_argument("--topic", "-t", required=True, help="Topic ID")
     t_social.add_argument("--platform", "-p", default="both", choices=["youtube", "twitter", "both"])
@@ -424,6 +428,15 @@ def main():
 
         elif args.topic_action == "dapt":
             res = generate_topic_dapt_corpus(args.topic, min_words=args.min_words, out_path=args.output)
+            print(json.dumps(res, indent=2))
+
+        elif args.topic_action == "merge":
+            from processors.dedup import merge_jsonl_files
+            from processors.report import write_report
+
+            res = merge_jsonl_files(args.inputs, args.output)
+            write_report(args.output)
+            res["report"] = str(args.output.with_suffix(".report.json"))
             print(json.dumps(res, indent=2))
 
         elif args.topic_action == "social":

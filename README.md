@@ -140,7 +140,12 @@ python cli.py topic backfill --topic prabowo --start-date 2024-10-20 --end-date 
 
 The date-specific JSONL stores `discovery_queries` with each article. The
 harvester checks the publisher's publication date and deduplicates normalized
-URLs and identical bodies. A rerun merges records into the same output.
+URLs and identical bodies. A rerun merges records into the same output. When
+discovery has no date, the fetch step reads page metadata (meta tags and
+JSON-LD) and each record carries `date_status` (`ok`, `outside_window`, or
+`missing`). Every run writes `<dataset>.report.json` beside the dataset with
+`by_month`, `by_domain`, `quality`, `date_status`, `content_dupes`,
+`date_range`, and `content_chars`.
 
 ### Social Media Harvesting
 
@@ -177,9 +182,17 @@ python cli.py topic export --topic sports --format duckdb
 # Export to partitioned Apache Parquet
 python cli.py topic export --topic karhutla --format parquet
 
+# Merge topic JSONL files with URL and content dedup, then write a report
+python cli.py topic merge data/raw/news/a.jsonl data/raw/news/b.jsonl -o data/raw/news/merged.jsonl
+
 # Build pre-tokenized corpus for NusaBERT Domain-Adaptive Pretraining
 python cli.py topic dapt --topic sports --min-words 50
 ```
+
+All three export formats share the same 14-column `articles` schema
+(`url`, `title`, `content`, `topic`, `portal`, `publish_date`, `archive_date`,
+`backend`, `quality`, `content_chars`, `harvested_at`, `discovery_source`,
+`date_status`, `schema_version`). Duplicate URLs keep the longer body.
 
 ## Repository Structure
 

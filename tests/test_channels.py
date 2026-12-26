@@ -5,6 +5,7 @@ Unit tests for channels and backend fallback routing.
 import unittest
 import tempfile
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -126,8 +127,7 @@ class TestSportsChannels(unittest.TestCase):
     def test_headless_browser_stealth_args(self):
         backend = HeadlessBrowserBackend(browser_path="chrome.exe")
         with unittest.mock.patch("os.path.exists", return_value=True), \
-             unittest.mock.patch("subprocess.run") as mock_run:
-            mock_run.return_value = unittest.mock.MagicMock(returncode=0, stdout="<html><body>OK</body></html>")
+             unittest.mock.patch("backends.headless_browser._run_browser", return_value=(0, "<html><body>OK</body></html>", False)) as mock_run:
             res = backend.extract("https://example.com/sport")
             self.assertEqual(res["status"], "success")
             cmd = mock_run.call_args[0][0]
@@ -408,20 +408,55 @@ class TestSportsChannels(unittest.TestCase):
         self.assertFalse(is_spa_skeleton(html_static, "Berita singkat sepakbola."))
 
     def test_headless_browser_mock_extract(self):
-        from unittest.mock import patch, MagicMock
+        from unittest.mock import patch
 
         backend = HeadlessBrowserBackend(browser_path=r"C:\Mock\chrome.exe")
 
-        mock_proc = MagicMock()
-        mock_proc.returncode = 0
-        mock_proc.stdout = '<html><body><article><h1>Timnas Menang 3-0</h1><p>Pertandingan berlangsung sengit dan dramatis.</p></article></body></html>'
-
-        with patch("os.path.exists", return_value=True), patch("subprocess.run", return_value=mock_proc):
+        html = '<html><body><article><h1>Timnas Menang 3-0</h1><p>Pertandingan berlangsung sengit dan dramatis.</p></article></body></html>'
+        with patch("os.path.exists", return_value=True), patch(
+            "backends.headless_browser._run_browser", return_value=(0, html, False)
+        ):
             res = backend.extract("https://news.example.com/bola/timnas-menang")
 
         self.assertEqual(res.get("status"), "success")
         self.assertEqual(res.get("backend"), "headless_browser")
         self.assertIn("Timnas Menang 3-0", res.get("content", ""))
+
+    def test_headless_browser_timeout_kills_process_tree(self):
+        from unittest.mock import patch, MagicMock
+
+        backend = HeadlessBrowserBackend(browser_path=r"C:\Mock\chrome.exe", timeout=3)
+        proc = MagicMock(pid=4321)
+        proc.wait.side_effect = [subprocess.TimeoutExpired("chrome", 3), 0]
+
+        with patch("os.path.exists", return_value=True), \
+             patch("subprocess.Popen", return_value=proc) as popen, \
+             patch("backends.headless_browser._kill_tree") as kill_tree:
+            res = backend.extract("https://news.example.com/a")
+
+        self.assertEqual(res.get("status"), "failed")
+        self.assertIn("timed out", res.get("error", ""))
+        kill_tree.assert_called_once_with(4321)
+        self.assertNotEqual(popen.call_args.kwargs["stdout"], subprocess.PIPE)
+        self.assertNotEqual(popen.call_args.kwargs["stderr"], subprocess.PIPE)
+
+    def test_run_browser_reads_file_backed_output(self):
+        from unittest.mock import patch, MagicMock
+
+        from backends.headless_browser import _run_browser
+
+        proc = MagicMock(pid=777)
+        proc.wait.return_value = 0
+
+        def fake_popen(cmd, **kwargs):
+            kwargs["stdout"].write("<html>ok</html>")
+            return proc
+
+        with patch("subprocess.Popen", side_effect=fake_popen):
+            returncode, html, timed_out = _run_browser(["chrome"], 5)
+
+        self.assertEqual((returncode, timed_out), (0, False))
+        self.assertEqual(html, "<html>ok</html>")
 
     def test_portal_news_spa_fallback_to_headless(self):
         from unittest.mock import patch, MagicMock

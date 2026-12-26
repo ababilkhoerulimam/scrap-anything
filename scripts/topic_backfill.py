@@ -2,13 +2,12 @@
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta, timezone
-from hashlib import sha256
+from datetime import timedelta
 import json
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
 from dateutil.parser import isoparse
@@ -17,20 +16,18 @@ import requests
 from channels.portal_news import extract_clean_article_text, extract_title
 from processors.archive_registry import load_archive_registry
 from processors.content_policy import MIN_BODY_CHARS
+from processors.date_meta import article_metadata
+from processors.dedup import content_key, url_key
 from processors.google_news import search_google_news
 from processors.portal_catalog import resolve_topic_portals
 from processors.record_writer import build_topic_record
+from processors.report import write_report
 from processors.topic_config import load_topic_config
 
 
-WIB = timezone(timedelta(hours=7))
 BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
     "Accept-Language": "id-ID,id;q=0.9,en;q=0.8",
-}
-PUBLISHED_META = {
-    "article:published_time", "datepublished", "dtk:publishdate",
-    "pubdate", "publishdate", "publication_date", "parsely-pub-date",
 }
 
 
@@ -108,49 +105,6 @@ def search_links(domains, queries, start, end):
     results = search_google_news(domains, queries, start.isoformat(), end.isoformat())
     for item in results:
         yield item["url"], item["provenance"]
-
-
-def article_metadata(soup):
-    dates = []
-    for meta in soup.find_all("meta", content=True):
-        key = meta.get("property") or meta.get("name") or meta.get("itemprop") or ""
-        if key.lower() in PUBLISHED_META:
-            dates.append(meta["content"])
-    for script in soup.select('script[type="application/ld+json"]'):
-        try:
-            nodes = [json.loads(script.string or "")]
-        except ValueError:
-            continue
-        while nodes:
-            node = nodes.pop()
-            if isinstance(node, list):
-                nodes.extend(reversed(node))
-            elif isinstance(node, dict):
-                nodes.extend(node.get(key) for key in ("@graph", "mainEntity"))
-                if node.get("datePublished"):
-                    if str(node.get("isAccessibleForFree", "")).lower() == "false":
-                        return None
-                    dates.append(node["datePublished"])
-    for value in dates:
-        if not isinstance(value, str) or not re.match(r"^\d{4}[-/]\d{2}[-/]\d{2}", value):
-            continue
-        try:
-            stamp = isoparse(value[:10].replace("/", "-") + value[10:])
-        except (ValueError, OverflowError):
-            continue
-        return stamp.astimezone(WIB) if stamp.utcoffset() is not None else stamp.replace(tzinfo=WIB)
-    return None
-
-
-def url_key(url):
-    """Ignore tracking and amp suffixes while retaining query-based article IDs."""
-    parsed = urlsplit(url)
-    path = parsed.path.rstrip("/").removesuffix("/amp") or "/"
-    query = sorted(
-        (key, value) for key, value in parse_qsl(parsed.query, keep_blank_values=True)
-        if not key.lower().startswith("utm_") and key.lower() not in {"fbclid", "gclid"}
-    )
-    return (parsed.hostname or "").removeprefix("www."), path, urlencode(query)
 
 
 def extract_candidate(item, domains, keywords, start, end, topic):
@@ -253,8 +207,7 @@ def run_backfill(args):
     output.parent.mkdir(parents=True, exist_ok=True)
     content_index = {}
     for row in sorted(records.values(), key=lambda row: (row["publish_date"], row["url"])):
-        normalized = " ".join(row["content"].split()).casefold()
-        digest = sha256(normalized.encode("utf-8")).digest()
+        digest = content_key(row["content"])
         first = content_index.setdefault(digest, row)
         first["discovery_queries"] = sorted(
             set(first.get("discovery_queries", [])) | set(row.get("discovery_queries", []))
@@ -265,6 +218,8 @@ def run_backfill(args):
             for row in content_index.values():
                 print(json.dumps(row, ensure_ascii=False), file=target)
         staged.replace(output)
+    write_report(output, start.isoformat(), end.isoformat())
     return {"output": str(output), "articles": len(content_index), "candidates": len(candidates),
             "archive_jobs": len(archive), "archive_pages": pages_fetched,
-            "archive_failures": failures, "article_status": dict(counts)}
+            "archive_failures": failures, "article_status": dict(counts),
+            "report": str(output.with_suffix(".report.json"))}
