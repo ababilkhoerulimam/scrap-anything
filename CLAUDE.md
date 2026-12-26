@@ -1,7 +1,7 @@
 # scrap-anything - Developer & Agent Guide
 
 ## Core Architecture
-scrap-anything (formerly Horus News Harvester / NNIH) is a topic-agnostic, declarative news and social discourse crawler. Topic presets route to a catalog of 66 Indonesian national and regional media portals (`config/portals_catalog.json`); 45 of them carry sitemap and WP-REST fingerprints (`config/portal_fingerprints.json`).
+scrap-anything (formerly Horus News Harvester / NNIH) is a topic-agnostic, declarative news and social discourse crawler. Topic presets route to a catalog of 118 Indonesian national and regional media portals (`config/portals_catalog.json`); 93 of them carry sitemap and WP-REST fingerprints (`config/portal_fingerprints.json`).
 
 ### Golden Rules for Agents:
 1. **Never use or resurrect legacy scripts**:
@@ -56,12 +56,12 @@ All tests must pass before committing.
 
 ## Directory Responsibilities
 - `config/topics/`: Declarative YAML topic definitions.
-- `config/portals_catalog.json`: 66-portal registry behind the presets.
+- `config/portals_catalog.json`: 118-portal registry behind the presets.
 - `config/portal_fingerprints.json`: Sitemaps and WP-REST endpoints for 45 fingerprinted outlets.
 - `config/extraction_rules.json`: Per-domain XPath and `__NEXT_DATA__` extraction rules.
 - `processors/`:
   - `topic_config.py`: Pydantic schema validation.
-  - `portal_catalog.py`: Preset auto-routing (`national_wire`, `regional_epicenters`, `investigative_environment`, `all_66_catalog`).
+  - `portal_catalog.py`: Preset auto-routing (`national_wire`, `regional_epicenters`, `investigative_environment`, `all_66_catalog`, `expanded_catalog`).
   - `fetch_pipeline.py`: Shared extraction ladder used by the harvesters.
   - `extraction_rules.py`: Applies `config/extraction_rules.json`.
   - `content_shape.py` / `content_policy.py`: Body classification and the quality mapping.

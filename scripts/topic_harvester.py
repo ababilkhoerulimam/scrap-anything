@@ -1,7 +1,7 @@
 """
 Topic-agnostic harvesting engine for scrap-anything.
 Declarative crawling engine for Indonesian national intelligence topics.
-Leverages Pydantic v2 validation, 66-portal preset auto-routing,
+Leverages Pydantic v2 validation, catalog preset auto-routing,
 curl_cffi TLS JA4 impersonation, Inertia.js unpacking, and SQLite WAL frontier.
 """
 
@@ -92,7 +92,8 @@ keywords:
 #   * national_wire: 15 Tier-1 mainstream national media (Detik, Kompas, Antara, CNN, Tempo, etc.)
 #   * regional_epicenters: Regional newspapers (Kalteng Pos, Riau Pos, Sumeks, BeritaJatim, etc.)
 #   * investigative_environment: Investigative desks (Mongabay, Betahita, Forest Digest, Multatuli)
-#   * all_66_catalog: All 66 fingerprinted national and regional news portals
+#   * all_66_catalog: Original 66 fingerprinted national and regional news portals
+#   * expanded_catalog: Expanded 118-portal catalog with regional, economy, and community outlets
 portals:
   presets:
     - "national_wire"

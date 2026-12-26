@@ -165,8 +165,14 @@ class TestSportsChannels(unittest.TestCase):
 
         with open(catalog_file, "r", encoding="utf-8") as f:
             cat = json.load(f)
-            self.assertEqual(cat.get("total_distinct_portals"), 66)
-            self.assertEqual(len(cat.get("portals", [])), 66)
+            self.assertEqual(cat.get("total_distinct_portals"), 118)
+            self.assertEqual(len(cat.get("portals", [])), 118)
+            domains = [row["domain"] for row in cat["portals"]]
+            self.assertEqual(len(domains), len(set(domains)))
+            for row in cat["portals"]:
+                for key in ("rank", "site", "domain", "name", "category", "tier",
+                            "has_sports_desk", "sports_url", "rss_feed", "recommended_backend"):
+                    self.assertIn(key, row)
 
         with open(targets_file, "r", encoding="utf-8") as f:
             cfg = yaml.safe_load(f)

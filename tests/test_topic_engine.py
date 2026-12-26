@@ -91,6 +91,23 @@ class TestPortalCatalogResolver(unittest.TestCase):
         self.assertIn("investigative_environment", CATALOG_PRESETS)
         self.assertIn("all_66_catalog", CATALOG_PRESETS)
         self.assertGreater(len(CATALOG_PRESETS["all_66_catalog"]), 30)
+        self.assertIn("expanded_catalog", CATALOG_PRESETS)
+        self.assertEqual(len(CATALOG_PRESETS["expanded_catalog"]), 118)
+        self.assertEqual(len(set(CATALOG_PRESETS["expanded_catalog"])), 118)
+
+    def test_expanded_catalog_resolves_new_portals(self):
+        raw = {
+            "topic": {"id": "demo", "name": "Demo"},
+            "keywords": ["demo"],
+            "portals": {"presets": ["expanded_catalog"]},
+        }
+        cfg = TopicConfig(**raw)
+        portals = resolve_topic_portals(cfg, self.catalog)
+        domains = {p.domain for p in portals}
+        self.assertEqual(len(domains), 118)
+        self.assertIn("bloombergtechnoz.com", domains)
+        self.assertIn("nu.or.id", domains)
+        self.assertIn("radarbali.jawapos.com", domains)
 
     def test_resolve_topic_portals_preset_and_exclude(self):
         raw = {

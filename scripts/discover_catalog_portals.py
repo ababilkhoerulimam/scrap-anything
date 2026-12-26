@@ -1,6 +1,6 @@
 """
 Catalog-wide football sitemap & API discovery runner.
-Discovers football article candidates across all 66 portals in config/portals_catalog.json
+Discovers football article candidates across all portals in config/portals_catalog.json
 and streams newly found URLs directly into SQLite crawl_frontier.db.
 """
 from __future__ import annotations
@@ -242,6 +242,6 @@ def run_catalog_discovery(
 
 if __name__ == "__main__":
     res = run_catalog_discovery()
-    print("\n=== Discovery Summary across 66 Portals ===")
+    print("\n=== Discovery Summary across Catalog Portals ===")
     print(f"Total Discovered: {res['total_discovered']:,}")
     print(f"Total New Queued: {res['total_new_queued']:,}")

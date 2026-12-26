@@ -27,7 +27,7 @@ keywords:
 
 portals:
   presets:
-    - "all_66_catalog"
+    - "expanded_catalog"
   include: []
   exclude: []
 

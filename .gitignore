@@ -225,6 +225,7 @@ config/sessions/
 config/proxies.txt
 data/state/
 data/raw/
+data/analytics/
 .hermes/
 
 # Local audit notes and read-only measurement scripts

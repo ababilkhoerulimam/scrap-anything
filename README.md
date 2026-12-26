@@ -14,7 +14,7 @@
   </p>
 
   <p align="center">
-    A production-grade intelligence harvesting and data engineering platform (formerly <em>Horus News Harvester</em>) built for NLP researchers, social network analysts, and computational journalists. <strong>scrap-anything</strong> automates multi-portal news discovery across 66 cataloged Indonesian outlets, extracts clean long-form bodies via domain-specific rule matching and WordPress REST APIs, mines social discourse on YouTube and Twitter/X, enforces crash-proof SQLite WAL frontier queues, and exports downstream corpora to Parquet, DuckDB, SQLite, and NusaBERT DAPT formats.
+    A production-grade intelligence harvesting and data engineering platform (formerly <em>Horus News Harvester</em>) built for NLP researchers, social network analysts, and computational journalists. <strong>scrap-anything</strong> automates multi-portal news discovery across 118 cataloged Indonesian outlets, extracts clean long-form bodies via domain-specific rule matching and WordPress REST APIs, mines social discourse on YouTube and Twitter/X, enforces crash-proof SQLite WAL frontier queues, and exports downstream corpora to Parquet, DuckDB, SQLite, and NusaBERT DAPT formats.
   </p>
 </div>
 
@@ -30,12 +30,13 @@
 ### 1. Declarative Topic Taxonomy
 Define custom multi-axis monitoring configurations in YAML under `config/topics/<id>.yaml`. Topics specify keyword hierarchies, geographic boundaries, output destinations, and automated portal routing presets validated strictly through Pydantic v2.
 
-### 2. Cataloged 66-Portal Auto-Routing
-Topic presets resolve against the 66-outlet registry in `config/portals_catalog.json`. For the 45 outlets fingerprinted in `config/portal_fingerprints.json`, the crawler goes straight to known XML sitemaps (including `.xml.gz` decompression) and WordPress REST API endpoints (`/wp-json/wp/v2/posts`):
+### 2. Cataloged 118-Portal Auto-Routing
+Topic presets resolve against the 118-outlet registry in `config/portals_catalog.json`. For the 93 outlets fingerprinted in `config/portal_fingerprints.json`, the crawler goes straight to known XML sitemaps (including `.xml.gz` decompression) and WordPress REST API endpoints (`/wp-json/wp/v2/posts`):
 * `national_wire`: Primary national news hubs including Antara, Detik, Kompas, CNN Indonesia, Tempo, Republika, Jawa Pos, and Tribunnews.
 * `regional_epicenters`: Regional newspapers and provincial leaders including Kalteng Pos, Riau Pos, Pontianak Post, Jambi Ekspres, Sumeks, BeritaJatim, Bali Post, and Niaga Asia.
 * `investigative_environment`: Specialized environmental investigative desks including Mongabay Indonesia, Betahita, Forest Digest, and Project Multatuli.
-* `all_66_catalog`: The full catalog of 66 Indonesian media outlets.
+* `all_66_catalog`: Legacy preset of the original 66 Indonesian media outlets.
+* `expanded_catalog`: The full 118-portal catalog (original 66 plus regional, economy, and community additions).
 
 ### 3. Rule-Based Extraction and Unpacking
 Generic HTML scrapers frequently lose article bodies when encountering complex JavaScript layouts. `scrap-anything` resolves this via two strategies configured in `config/extraction_rules.json`:
@@ -216,7 +217,7 @@ scrap-anything/
 ├── config/
 │   ├── extraction_rules.json    Verified domain XPath and Next.js extraction rules
 │   ├── portal_fingerprints.json Sitemaps and REST endpoint fingerprints for 45 outlets
-│   ├── portals_catalog.json     Comprehensive 66-portal metadata registry
+│   ├── portals_catalog.json     Comprehensive 118-portal metadata registry
 │   ├── sports_targets.yaml      Legacy sports target list (no runtime reader)
 │   └── topics/                  Declarative topic YAML definitions (karhutla, ikn, sports)
 ├── data/

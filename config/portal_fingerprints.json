@@ -804,5 +804,834 @@
     "waf_challenge": false,
     "status_code": 200,
     "notes": []
+  },
+  {
+    "domain": "bola.com",
+    "name": "Bola.com",
+    "tier": 2,
+    "base_host": "https://bola.com",
+    "sports_url": "https://bola.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://bola.com/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "bola.net",
+    "name": "Bola.net",
+    "tier": 2,
+    "base_host": "https://bola.net",
+    "sports_url": "https://bola.net",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://bola.net/sitemap.xml",
+      "https://bola.net/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "bolasport.com",
+    "name": "BolaSport.com",
+    "tier": 2,
+    "base_host": "https://bolasport.com",
+    "sports_url": "https://bolasport.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://bolasport.com/sitemap.xml",
+      "https://bolasport.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "borneonews.co.id",
+    "name": "Borneo News",
+    "tier": 3,
+    "base_host": "https://borneonews.co.id",
+    "sports_url": "https://borneonews.co.id",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://borneonews.co.id/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "football5star.com",
+    "name": "Football5Star",
+    "tier": 3,
+    "base_host": "https://football5star.com",
+    "sports_url": "https://football5star.com",
+    "archetype": "generic_html",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 429,
+    "notes": []
+  },
+  {
+    "domain": "goriau.com",
+    "name": "GoRiau",
+    "tier": 3,
+    "base_host": "https://goriau.com",
+    "sports_url": "https://goriau.com",
+    "archetype": "generic_html",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "indosport.com",
+    "name": "INDOSPORT",
+    "tier": 3,
+    "base_host": "https://indosport.com",
+    "sports_url": "https://indosport.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://indosport.com/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 0,
+    "notes": []
+  },
+  {
+    "domain": "jambiekspres.co.id",
+    "name": "Jambi Ekspres",
+    "tier": 3,
+    "base_host": "https://jambiekspres.co.id",
+    "sports_url": "https://jambiekspres.co.id",
+    "archetype": "generic_html",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "kompas.tv",
+    "name": "Kompas TV",
+    "tier": 2,
+    "base_host": "https://kompas.tv",
+    "sports_url": "https://kompas.tv",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://kompas.tv/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "koran-jakarta.com",
+    "name": "Koran Jakarta",
+    "tier": 3,
+    "base_host": "https://koran-jakarta.com",
+    "sports_url": "https://koran-jakarta.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://koran-jakarta.com/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "ligaindonesiabaru.com",
+    "name": "Liga Indonesia Baru (iLeague)",
+    "tier": 3,
+    "base_host": "https://ligaindonesiabaru.com",
+    "sports_url": "https://ligaindonesiabaru.com",
+    "archetype": "generic_html",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "radarbanyuwangi.jawapos.com",
+    "name": "Radar Banyuwangi",
+    "tier": 3,
+    "base_host": "https://radarbanyuwangi.jawapos.com",
+    "sports_url": "https://radarbanyuwangi.jawapos.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://radarbanyuwangi.jawapos.com/sitemap.xml",
+      "https://radarbanyuwangi.jawapos.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "radarjogja.jawapos.com",
+    "name": "Radar Jogja",
+    "tier": 3,
+    "base_host": "https://radarjogja.jawapos.com",
+    "sports_url": "https://radarjogja.jawapos.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://radarjogja.jawapos.com/sitemap.xml",
+      "https://radarjogja.jawapos.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "radarmalang.jawapos.com",
+    "name": "Radar Malang",
+    "tier": 3,
+    "base_host": "https://radarmalang.jawapos.com",
+    "sports_url": "https://radarmalang.jawapos.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://radarmalang.jawapos.com/sitemap.xml",
+      "https://radarmalang.jawapos.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "radarsolo.jawapos.com",
+    "name": "Radar Solo",
+    "tier": 3,
+    "base_host": "https://radarsolo.jawapos.com",
+    "sports_url": "https://radarsolo.jawapos.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://radarsolo.jawapos.com/sitemap.xml",
+      "https://radarsolo.jawapos.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "radarsurabaya.jawapos.com",
+    "name": "Radar Surabaya",
+    "tier": 3,
+    "base_host": "https://radarsurabaya.jawapos.com",
+    "sports_url": "https://radarsurabaya.jawapos.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://radarsurabaya.jawapos.com/sitemap.xml",
+      "https://radarsurabaya.jawapos.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "riaupos.co",
+    "name": "Riau Pos",
+    "tier": 2,
+    "base_host": "https://riaupos.co",
+    "sports_url": "https://riaupos.co",
+    "archetype": "wordpress_rest",
+    "has_wp_json": true,
+    "wp_json_endpoint": "https://riaupos.co/wp-json/wp/v2",
+    "active_sitemaps": [
+      "https://riaupos.co/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 0,
+    "notes": []
+  },
+  {
+    "domain": "skor.id",
+    "name": "Skor.id",
+    "tier": 3,
+    "base_host": "https://skor.id",
+    "sports_url": "https://skor.id",
+    "archetype": "generic_html",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "solopos.com",
+    "name": "Solopos (Espos.id)",
+    "tier": 2,
+    "base_host": "https://solopos.com",
+    "sports_url": "https://solopos.com",
+    "archetype": "generic_html",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "sumeks.co",
+    "name": "Sumatera Ekspres",
+    "tier": 3,
+    "base_host": "https://sumeks.co",
+    "sports_url": "https://sumeks.co",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://sumeks.co/sitemap.xml",
+      "https://sumeks.co/sitemap_index.xml",
+      "https://sumeks.co/wp-sitemap.xml",
+      "https://sumeks.co/sitemap-news.xml",
+      "https://sumeks.co/news-sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "banjarmasinpost.co.id",
+    "name": "Banjarmasin Post",
+    "tier": 2,
+    "base_host": "https://banjarmasinpost.co.id",
+    "sports_url": "https://banjarmasinpost.co.id",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://banjarmasinpost.co.id/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "pontianakpost.jawapos.com",
+    "name": "Pontianak Post",
+    "tier": 3,
+    "base_host": "https://pontianakpost.jawapos.com",
+    "sports_url": "https://pontianakpost.jawapos.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://pontianakpost.jawapos.com/sitemap.xml",
+      "https://pontianakpost.jawapos.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "betahita.id",
+    "name": "Betahita",
+    "tier": 3,
+    "base_host": "https://betahita.id",
+    "sports_url": "https://betahita.id",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://betahita.id/sitemap.xml",
+      "https://betahita.id/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "forestdigest.com",
+    "name": "Forest Digest",
+    "tier": 3,
+    "base_host": "https://forestdigest.com",
+    "sports_url": "https://forestdigest.com",
+    "archetype": "generic_html",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "bloombergtechnoz.com",
+    "name": "Bloomberg Technoz",
+    "tier": 2,
+    "base_host": "https://bloombergtechnoz.com",
+    "sports_url": "https://bloombergtechnoz.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://bloombergtechnoz.com/sitemap.xml",
+      "https://bloombergtechnoz.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "marketeers.com",
+    "name": "Marketeers",
+    "tier": 3,
+    "base_host": "https://marketeers.com",
+    "sports_url": "https://marketeers.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://marketeers.com/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "validnews.id",
+    "name": "Validnews",
+    "tier": 3,
+    "base_host": "https://validnews.id",
+    "sports_url": "https://validnews.id",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://validnews.id/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "infobanknews.com",
+    "name": "Infobanknews",
+    "tier": 3,
+    "base_host": "https://infobanknews.com",
+    "sports_url": "https://infobanknews.com",
+    "archetype": "wordpress_rest",
+    "has_wp_json": true,
+    "wp_json_endpoint": "https://infobanknews.com/wp-json/wp/v2",
+    "active_sitemaps": [
+      "https://infobanknews.com/sitemap.xml",
+      "https://infobanknews.com/sitemap_index.xml",
+      "https://infobanknews.com/wp-sitemap.xml",
+      "https://infobanknews.com/news-sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "inilah.com",
+    "name": "Inilah.com",
+    "tier": 2,
+    "base_host": "https://inilah.com",
+    "sports_url": "https://inilah.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://inilah.com/sitemap.xml",
+      "https://inilah.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "aktual.com",
+    "name": "Aktual.com",
+    "tier": 3,
+    "base_host": "https://aktual.com",
+    "sports_url": "https://aktual.com",
+    "archetype": "wordpress_rest",
+    "has_wp_json": true,
+    "wp_json_endpoint": "https://aktual.com/wp-json/wp/v2",
+    "active_sitemaps": [
+      "https://aktual.com/sitemap.xml",
+      "https://aktual.com/sitemap_index.xml",
+      "https://aktual.com/wp-sitemap.xml",
+      "https://aktual.com/news-sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "jurnas.com",
+    "name": "Jurnas.com",
+    "tier": 3,
+    "base_host": "https://jurnas.com",
+    "sports_url": "https://jurnas.com",
+    "archetype": "generic_html",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "pojoksatu.id",
+    "name": "Pojok Satu",
+    "tier": 3,
+    "base_host": "https://pojoksatu.id",
+    "sports_url": "https://pojoksatu.id",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://pojoksatu.id/sitemap.xml",
+      "https://pojoksatu.id/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "kilat.com",
+    "name": "Kilat.com",
+    "tier": 3,
+    "base_host": "https://kilat.com",
+    "sports_url": "https://kilat.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://kilat.com/sitemap.xml",
+      "https://kilat.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "timesindonesia.co.id",
+    "name": "Times Indonesia",
+    "tier": 3,
+    "base_host": "https://timesindonesia.co.id",
+    "sports_url": "https://timesindonesia.co.id",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://timesindonesia.co.id/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "tek.id",
+    "name": "Tek.id",
+    "tier": 3,
+    "base_host": "https://tek.id",
+    "sports_url": "https://tek.id",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://tek.id/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "nu.or.id",
+    "name": "NU Online",
+    "tier": 2,
+    "base_host": "https://nu.or.id",
+    "sports_url": "https://nu.or.id",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://nu.or.id/sitemap.xml",
+      "https://nu.or.id/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "asumsi.id",
+    "name": "Asumsi",
+    "tier": 3,
+    "base_host": "https://asumsi.id",
+    "sports_url": "https://asumsi.id",
+    "archetype": "wordpress_rest",
+    "has_wp_json": true,
+    "wp_json_endpoint": "https://asumsi.id/wp-json/wp/v2",
+    "active_sitemaps": [],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "trenasia.id",
+    "name": "TrenAsia",
+    "tier": 3,
+    "base_host": "https://trenasia.id",
+    "sports_url": "https://trenasia.id",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://trenasia.id/sitemap.xml",
+      "https://trenasia.id/sitemap_index.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "suarasurabaya.net",
+    "name": "Suara Surabaya",
+    "tier": 2,
+    "base_host": "https://suarasurabaya.net",
+    "sports_url": "https://suarasurabaya.net",
+    "archetype": "wordpress_rest",
+    "has_wp_json": true,
+    "wp_json_endpoint": "https://suarasurabaya.net/wp-json/wp/v2",
+    "active_sitemaps": [
+      "https://suarasurabaya.net/sitemap.xml",
+      "https://suarasurabaya.net/sitemap_index.xml",
+      "https://suarasurabaya.net/wp-sitemap.xml",
+      "https://suarasurabaya.net/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "krjogja.com",
+    "name": "Kedaulatan Rakyat",
+    "tier": 2,
+    "base_host": "https://krjogja.com",
+    "sports_url": "https://krjogja.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://krjogja.com/sitemap.xml",
+      "https://krjogja.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "harianmerapi.com",
+    "name": "Harian Merapi",
+    "tier": 3,
+    "base_host": "https://harianmerapi.com",
+    "sports_url": "https://harianmerapi.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://harianmerapi.com/sitemap.xml",
+      "https://harianmerapi.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "beritajakarta.id",
+    "name": "Berita Jakarta",
+    "tier": 3,
+    "base_host": "https://beritajakarta.id",
+    "sports_url": "https://beritajakarta.id",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://beritajakarta.id/sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "batampos.co.id",
+    "name": "Batam Pos",
+    "tier": 2,
+    "base_host": "https://batampos.co.id",
+    "sports_url": "https://batampos.co.id",
+    "archetype": "wordpress_rest",
+    "has_wp_json": true,
+    "wp_json_endpoint": "https://batampos.co.id/wp-json/wp/v2",
+    "active_sitemaps": [
+      "https://batampos.co.id/sitemap.xml",
+      "https://batampos.co.id/sitemap_index.xml",
+      "https://batampos.co.id/wp-sitemap.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "padangekspres.co.id",
+    "name": "Padang Ekspres",
+    "tier": 3,
+    "base_host": "https://padangekspres.co.id",
+    "sports_url": "https://padangekspres.co.id",
+    "archetype": "generic_html",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "manadopost.jawapos.com",
+    "name": "Manado Post",
+    "tier": 3,
+    "base_host": "https://manadopost.jawapos.com",
+    "sports_url": "https://manadopost.jawapos.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://manadopost.jawapos.com/sitemap.xml",
+      "https://manadopost.jawapos.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "cenderawasihpos.jawapos.com",
+    "name": "Cenderawasih Pos",
+    "tier": 3,
+    "base_host": "https://cenderawasihpos.jawapos.com",
+    "sports_url": "https://cenderawasihpos.jawapos.com",
+    "archetype": "wordpress_rest",
+    "has_wp_json": true,
+    "wp_json_endpoint": "https://cenderawasihpos.jawapos.com/wp-json/wp/v2",
+    "active_sitemaps": [],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "radarsemarang.jawapos.com",
+    "name": "Radar Semarang",
+    "tier": 3,
+    "base_host": "https://radarsemarang.jawapos.com",
+    "sports_url": "https://radarsemarang.jawapos.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://radarsemarang.jawapos.com/sitemap.xml",
+      "https://radarsemarang.jawapos.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
+  },
+  {
+    "domain": "radarbali.jawapos.com",
+    "name": "Radar Bali",
+    "tier": 3,
+    "base_host": "https://radarbali.jawapos.com",
+    "sports_url": "https://radarbali.jawapos.com",
+    "archetype": "sitemap_only",
+    "has_wp_json": false,
+    "wp_json_endpoint": null,
+    "active_sitemaps": [
+      "https://radarbali.jawapos.com/sitemap.xml",
+      "https://radarbali.jawapos.com/sitemap-news.xml"
+    ],
+    "archive_pattern": null,
+    "waf_challenge": false,
+    "status_code": 200,
+    "notes": []
   }
 ]

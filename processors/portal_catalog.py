@@ -1,7 +1,7 @@
 """
 Catalog Registry and Auto-Routing Resolver for Indonesian Media Portals.
 Maps declarative topic presets and domains to concrete sitemap and WP-REST endpoints
-using empirical fingerprints from 66 Indonesian news portals.
+using empirical fingerprints from the expanded Indonesian news portal catalog.
 """
 
 from __future__ import annotations
@@ -54,7 +54,7 @@ def _preferred_sitemap(active_sitemaps: List[str]) -> Optional[str]:
 
 
 class PortalCatalogRegistry:
-    """In-memory index of all 66 fingerprinted Indonesian portals."""
+    """In-memory index of all fingerprinted Indonesian portals."""
 
     def __init__(self, catalog_file: Optional[Path] = None, fingerprints_file: Optional[Path] = None):
         self.catalog_file = catalog_file or CATALOG_PATH
@@ -315,6 +315,35 @@ CATALOG_PRESETS: Dict[str, List[str]] = {
         "radarjogja.jawapos.com", "radarbanyuwangi.jawapos.com", "radarmalang.jawapos.com", "radarsolo.jawapos.com",
         "kaltengpos.co", "riaupos.co", "jambiekspres.co.id", "sumeks.co", "borneonews.co.id",
         "goriau.com", "niaga.asia"
+    ],
+
+    # Expanded 118-portal catalog: original 66 + preset-only domains + new outlets
+    "expanded_catalog": [
+        "harianjogja.com", "detik.com", "antaranews.com", "beritajatim.com", "tvonenews.com",
+        "kompas.com", "cnnindonesia.com", "tribunnews.com", "jawapos.com", "tempo.co",
+        "suara.com", "sindonews.com", "okezone.com", "inews.id", "liputan6.com",
+        "kumparan.com", "viva.co.id", "balipost.com", "merdeka.com", "republika.co.id",
+        "bisnis.com", "jpnn.com", "pikiran-rakyat.com", "suaramerdeka.com", "nusabali.com",
+        "beritasatu.com", "mediaindonesia.com", "metrotvnews.com", "poskota.co.id", "fajar.co.id",
+        "rri.co.id", "idntimes.com", "voi.id", "merahputih.com", "surabayapagi.com",
+        "kontan.co.id", "bantennews.co.id", "tvrinews.com", "ntvnews.id", "indopolitika.com",
+        "tirto.id", "thejakartapost.com", "katadata.co.id", "cnbcindonesia.com", "idxchannel.com",
+        "investor.id", "wartaekonomi.co.id", "idnfinancials.com", "swa.co.id", "ddtc.co.id",
+        "rm.id", "rmol.id", "hukumonline.com", "mojok.co", "goodnewsfromindonesia.id",
+        "theconversation.com", "projectmultatuli.org", "jakartaglobe.id", "cna.id", "dailysocial.id",
+        "hipwee.com", "mongabay.co.id", "niaga.asia", "pantau.com", "selaras.co.id",
+        "independen.id", "bola.com", "bola.net", "bolasport.com", "borneonews.co.id",
+        "football5star.com", "goriau.com", "indosport.com", "jambiekspres.co.id", "kaltengpos.co",
+        "kompas.tv", "koran-jakarta.com", "liga1skor.com", "ligaindonesiabaru.com", "panditfootball.com",
+        "radarbanyuwangi.jawapos.com", "radarjogja.jawapos.com", "radarmalang.jawapos.com",
+        "radarsolo.jawapos.com", "radarsurabaya.jawapos.com", "riaupos.co", "skor.id",
+        "solopos.com", "sumeks.co", "banjarmasinpost.co.id", "pontianakpost.jawapos.com",
+        "betahita.id", "forestdigest.com", "bloombergtechnoz.com", "marketeers.com", "validnews.id",
+        "infobanknews.com", "inilah.com", "aktual.com", "jurnas.com", "pojoksatu.id",
+        "kilat.com", "timesindonesia.co.id", "tek.id", "nu.or.id", "asumsi.id",
+        "trenasia.id", "suarasurabaya.net", "krjogja.com", "harianmerapi.com", "beritajakarta.id",
+        "batampos.co.id", "padangekspres.co.id", "manadopost.jawapos.com", "cenderawasihpos.jawapos.com",
+        "radarsemarang.jawapos.com", "radarbali.jawapos.com", "radarkediri.jawapos.com",
     ],
 }
 
