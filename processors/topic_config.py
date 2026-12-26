@@ -4,10 +4,14 @@ Provides declarative validation, keyword extraction, and portal targeting.
 """
 
 from __future__ import annotations
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 import yaml
-from pydantic import BaseModel, Field, field_validator, ValidationError
+from pydantic import BaseModel, Field, field_validator, model_validator, ValidationError
+
+WIB = timezone(timedelta(hours=7))
+DISCOVERY_SOURCES = frozenset({"sitemap", "wordpress_rest", "tag", "archive"})
 
 
 class TopicMeta(BaseModel):
@@ -112,8 +116,63 @@ class SocialConfig(BaseModel):
     twitter: TwitterSocialConfig = Field(default_factory=TwitterSocialConfig)
 
 
+class DiscoveryConfig(BaseModel):
+    """Discovery window, source toggles, and traversal budgets for one topic."""
+
+    days: Optional[int] = Field(default=None, ge=1, description="Lookback days when window_start is unset; falls back to harvest --days")
+    window_start: Optional[date] = Field(default=None, description="Explicit window start (ISO date, WIB)")
+    window_end: Optional[date] = Field(default=None, description="Explicit window end (ISO date, WIB)")
+    max_sitemaps: int = Field(default=40, ge=1, description="Cap on sitemaps visited per portal")
+    max_urls_per_portal: int = Field(default=5000, ge=1, description="Cap on discovered candidate URLs per portal")
+    max_tag_pages: int = Field(default=60, ge=1, description="Cap on tag pages visited per slug")
+    tag_slugs: List[str] = Field(default_factory=list, description="Explicit tag page slugs; derived from keywords when empty")
+    sources: List[str] = Field(default_factory=lambda: ["sitemap", "wordpress_rest"], description="Enabled discovery sources")
+
+    @field_validator("window_start", "window_end", mode="before")
+    @classmethod
+    def _empty_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("sources")
+    @classmethod
+    def _known_sources(cls, value: List[str]) -> List[str]:
+        cleaned = [item.strip().lower() for item in value if item and item.strip()]
+        unknown = sorted(set(cleaned) - DISCOVERY_SOURCES)
+        if unknown:
+            raise ValueError(
+                f"unknown discovery source(s): {', '.join(unknown)}; allowed: {', '.join(sorted(DISCOVERY_SOURCES))}"
+            )
+        if not cleaned:
+            raise ValueError("discovery.sources must list at least one source")
+        return cleaned
+
+    @field_validator("tag_slugs")
+    @classmethod
+    def _clean_tag_slugs(cls, value: List[str]) -> List[str]:
+        return [slug.strip().strip("/").lower() for slug in value if slug and slug.strip()]
+
+    @model_validator(mode="after")
+    def _check_window(self) -> "DiscoveryConfig":
+        if self.window_start and self.window_end and self.window_start > self.window_end:
+            raise ValueError("discovery.window_start must not be after window_end")
+        return self
+
+    def resolve_window(self, fallback_days: int) -> Tuple[str, str]:
+        """Returns (start_iso, end_iso); an explicit window wins over days."""
+        end = self.window_end or datetime.now(WIB).date()
+        if self.window_start:
+            start = self.window_start
+        else:
+            days = self.days if self.days is not None else fallback_days
+            start = end - timedelta(days=days)
+        return start.isoformat(), end.isoformat()
+
+
 class TopicConfig(BaseModel):
     """Root configuration model for a national news intelligence topic."""
+
     topic: TopicMeta
     keywords: Union[List[str], Dict[str, Any]] = Field(
         ...,
@@ -122,6 +181,7 @@ class TopicConfig(BaseModel):
     portals: Optional[PortalsConfig] = Field(default=None, description="Modern preset-driven portal configuration")
     target_portals: Optional[Dict[str, Any]] = Field(default=None, description="Legacy portal categorization map")
     output: Optional[OutputConfig] = Field(default_factory=OutputConfig)
+    discovery: DiscoveryConfig = Field(default_factory=DiscoveryConfig, description="Discovery window and traversal budgets")
     social: Optional[SocialConfig] = Field(default=None, description="Social channel targets (YouTube, Twitter)")
 
     def get_keywords(self) -> List[str]:

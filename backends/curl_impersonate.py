@@ -91,17 +91,17 @@ class CurlImpersonateBackend:
         proxy: Optional[str] = None,
         cookies: Optional[Dict[str, str]] = None,
         user_agent: Optional[str] = None,
-    ) -> Tuple[int, str]:
+    ) -> Tuple[int, bytes]:
         """
         Fetches URL asynchronously using an active HTTP/2 AsyncSession.
-        Returns (status_code, html_text).
+        Returns (status_code, body_bytes), the same wire type as http_client.fetch.
 
         cookies and user_agent replay a stored browser session. They belong together:
         a session's cookies over a different User-Agent is not a client any browser
         would produce, and WAFs score it worse than sending no cookies at all.
         """
         if not HAS_CURL_CFFI or session is None:
-            return 0, ""
+            return 0, b""
 
         proxies = {"http": proxy, "https": proxy} if proxy else None
         headers = {
@@ -118,9 +118,12 @@ class CurlImpersonateBackend:
                 headers=headers,
                 cookies=cookies,
             )
-            return resp.status_code, resp.text
+            content = getattr(resp, "content", None)
+            if isinstance(content, (bytes, bytearray)):
+                return resp.status_code, bytes(content)
+            return resp.status_code, (getattr(resp, "text", "") or "").encode("utf-8", "replace")
         except Exception:
-            return 0, ""
+            return 0, b""
 
     def create_async_session(self) -> Any:
         """Creates an initialized AsyncSession instance if curl_cffi is available."""

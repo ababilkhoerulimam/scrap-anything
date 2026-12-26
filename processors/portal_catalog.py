@@ -6,10 +6,12 @@ using empirical fingerprints from 66 Indonesian news portals.
 
 from __future__ import annotations
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
+from processors.http_client import default_http_client
 from processors.topic_config import TopicConfig, PortalEntry
 
 
@@ -139,6 +141,79 @@ default_catalog = PortalCatalogRegistry()
 
 # Cache of domain -> WP-REST base. Populated lazily so importing this module stays cheap.
 _wp_api_cache: Dict[str, Optional[str]] = {}
+
+WP_PROBE_CACHE_PATH = Path("data/state/wp_rest_probe.json")
+_wp_probe_cache: Optional[Dict[str, bool]] = None
+
+
+def reset_wp_probe_cache() -> None:
+    """Drops the in-memory probe cache."""
+    global _wp_probe_cache
+    _wp_probe_cache = None
+
+
+def _load_wp_probe_cache() -> Dict[str, bool]:
+    global _wp_probe_cache
+    if _wp_probe_cache is None:
+        try:
+            data = json.loads(WP_PROBE_CACHE_PATH.read_text(encoding="utf-8"))
+            _wp_probe_cache = {str(k): bool(v) for k, v in data.items()} if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            _wp_probe_cache = {}
+    return _wp_probe_cache
+
+
+def _save_wp_probe_cache(cache: Dict[str, bool]) -> None:
+    try:
+        WP_PROBE_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        tmp = WP_PROBE_CACHE_PATH.with_suffix(WP_PROBE_CACHE_PATH.suffix + ".tmp")
+        tmp.write_text(json.dumps(cache, indent=1, sort_keys=True), encoding="utf-8")
+        os.replace(tmp, WP_PROBE_CACHE_PATH)
+    except OSError:
+        pass
+
+
+def probe_wp_rest(
+    domain: str,
+    wp_api_base: Optional[str] = None,
+    timeout: float = 6.0,
+) -> bool:
+    """True when the portal serves a WordPress REST posts endpoint.
+
+    Fingerprints only cover a handful of portals; probing the rest at runtime
+    finds WordPress sites the fingerprint file missed. Results persist in
+    WP_PROBE_CACHE_PATH so each domain is probed once. A network error is not
+    cached, so a transient failure does not blacklist a portal.
+    """
+    dom = (domain or "").strip().lower()
+    if "://" in dom:
+        dom = dom.split("://", 1)[1]
+    dom = dom.split("/")[0].split(":")[0]
+    if not dom:
+        return False
+    cache = _load_wp_probe_cache()
+    if dom in cache:
+        return cache[dom]
+    base = (wp_api_base or f"https://{dom}/wp-json/wp/v2").rstrip("/")
+    if not base.endswith("/posts"):
+        base = f"{base}/posts"
+    url = f"{base}?per_page=1&_fields=link"
+    try:
+        status, body, _ = default_http_client.fetch(url, timeout=timeout, use_jitter=False)
+    except Exception:
+        return False
+    if status == 0:
+        return False
+    available = False
+    if status == 200 and body:
+        try:
+            data = json.loads(body.decode("utf-8", "replace"))
+            available = isinstance(data, list)
+        except ValueError:
+            available = False
+    cache[dom] = available
+    _save_wp_probe_cache(cache)
+    return available
 
 
 def _lookup_wp_portal(domain: str, catalog: PortalCatalogRegistry) -> Optional[ResolvedPortal]:

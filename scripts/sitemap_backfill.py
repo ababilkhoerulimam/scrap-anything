@@ -38,8 +38,10 @@ from processors.crawl_frontier import (
 )
 from processors.fetch_pipeline import REASON_REJECTED, REASON_TOO_SHORT, fetch_article
 from processors.portal_catalog import wp_api_base_for
+from processors.portal_pacing import SLOW_PORTAL_DOMAINS
 from processors.http_client import default_http_client
 from processors.record_writer import build_news_record
+from processors.url_filters import is_listing_url
 from processors.worker_loop import run_async_worker
 
 logger = logging.getLogger("sitemap_backfill")
@@ -254,19 +256,6 @@ WORDPRESS_REST_PORTALS: Dict[str, str] = {
     "niaga_asia": "https://www.niaga.asia/wp-json/wp/v2/posts",
 }
 
-# Self-hosted WordPress or low-resource VPS portals that require traffic-shaping
-# to prevent upstream HTTP 429/504 errors while CDN portals run unthrottled.
-SLOW_PORTAL_DOMAINS = {
-    "niaga.asia",
-    "balipost.com",
-    "bantennews.co.id",
-    "fajar.co.id",
-    "beritajatim.com",
-    "rri.co.id",
-    "pikiran-rakyat.com",
-    "merahputih.com",
-    "suaramerdeka.com",
-}
 
 NON_FOOTBALL_SPORTS = [
     "bola voli", "voli", "volleyball",
@@ -303,9 +292,25 @@ def _find_local(parent: ET.Element, names: List[str]) -> Optional[ET.Element]:
     return None
 
 
+def _in_date_window(published_date: str, window_start: str = "", window_end: str = "") -> bool:
+    """Undated sitemap entries pass; dated entries outside the ISO window are dropped."""
+    if not (window_start or window_end) or not published_date:
+        return True
+    day = str(published_date).strip()[:10]
+    if len(day) != 10 or day[4] != "-" or day[7] != "-":
+        return True
+    if window_start and day < window_start:
+        return False
+    if window_end and day > window_end:
+        return False
+    return True
+
+
 def parse_sitemap_xml(
     xml_content: str,
-    filter_keywords: Optional[List[str]] = None
+    filter_keywords: Optional[List[str]] = None,
+    window_start: str = "",
+    window_end: str = "",
 ) -> Tuple_Results:
     """
     Parses XML sitemap string into list of article entries and child sitemaps.
@@ -322,7 +327,7 @@ def parse_sitemap_xml(
         root = ET.fromstring(xml_content.strip())
     except ET.ParseError:
         # ponytail: XML parser fallback using regex for malformed sitemap documents
-        return _regex_fallback_sitemap(xml_content, keywords)
+        return _regex_fallback_sitemap(xml_content, keywords, window_start, window_end)
 
     # Strip XML namespace if present
     tag = root.tag
@@ -364,11 +369,17 @@ def parse_sitemap_xml(
         title_lower = title.lower()
 
         is_match = _matches_keywords(url_lower, title_lower, keywords)
+        published_date = normalize_timestamp(lastmod)
 
-        if is_match and not is_ad_domain(raw_url):
+        if (
+            is_match
+            and not is_ad_domain(raw_url)
+            and not is_listing_url(raw_url)
+            and _in_date_window(published_date, window_start, window_end)
+        ):
             articles.append({
                 "url": normalize_portal_url(raw_url),
-                "published_date": normalize_timestamp(lastmod),
+                "published_date": published_date,
                 "title": title,
             })
 
@@ -378,7 +389,12 @@ def parse_sitemap_xml(
 Tuple_Results = tuple[List[Dict[str, str]], List[str]]
 
 
-def _regex_fallback_sitemap(xml_content: str, keywords: List[str]) -> Tuple_Results:
+def _regex_fallback_sitemap(
+    xml_content: str,
+    keywords: List[str],
+    window_start: str = "",
+    window_end: str = "",
+) -> Tuple_Results:
     """Regex extraction for corrupted or non-standard XML sitemaps."""
     articles = []
     child_sitemaps = []
@@ -401,21 +417,58 @@ def _regex_fallback_sitemap(xml_content: str, keywords: List[str]) -> Tuple_Resu
 
         url_lower = raw_url.lower()
         title_lower = title.lower()
-        if _matches_keywords(url_lower, title_lower, keywords):
+        published_date = normalize_timestamp(lastmod)
+        if (
+            _matches_keywords(url_lower, title_lower, keywords)
+            and not is_listing_url(raw_url)
+            and _in_date_window(published_date, window_start, window_end)
+        ):
             articles.append({
                 "url": normalize_portal_url(raw_url),
-                "published_date": normalize_timestamp(lastmod),
+                "published_date": published_date,
                 "title": title,
             })
 
     return articles, child_sitemaps
 
 
+def _fetch_sitemap_xml(current_url: str) -> Optional[str]:
+    """Reads one sitemap document, preferring the stdlib transport.
+
+    curl_cffi is built for anti-bot HTML pages; on some portals it stalls to its
+    full timeout on plain XML while urllib answers in a fraction of a second.
+    The curl path stays as fallback for hosts that reject the stdlib client.
+    """
+    try:
+        status, body_bytes, _ = default_http_client.fetch(current_url, timeout=10, use_jitter=False)
+        if status == 200 and body_bytes:
+            return _decompress_sitemap_bytes(body_bytes)
+    except Exception:
+        pass
+
+    try:
+        curl_b = CurlImpersonateBackend()
+        if curl_b.is_available():
+            status, xml_raw = curl_b.fetch(current_url)
+            if status in (0, 403, 429, 503) or not xml_raw:
+                proxy = default_http_client.get_active_proxy()
+                if proxy:
+                    status, xml_raw = curl_b.fetch(current_url, proxy=proxy)
+            if status == 200 and xml_raw:
+                return xml_raw
+    except Exception:
+        pass
+    return None
+
+
 def fetch_sitemap_urls(
     sitemap_url: str,
     filter_keywords: Optional[List[str]] = None,
     max_urls: int = 500,
-    max_depth: int = 2
+    max_depth: int = 2,
+    max_sitemaps: int = 40,
+    window_start: str = "",
+    window_end: str = "",
 ) -> List[Dict[str, str]]:
     """
     Recursively fetches XML sitemaps, expanding child sitemaps matching football.
@@ -429,36 +482,24 @@ def fetch_sitemap_urls(
     keywords = filter_keywords or DEFAULT_FOOTBALL_KEYWORDS
 
     while to_visit and (max_urls <= 0 or len(collected_articles) < max_urls):
+        if max_sitemaps and len(visited_sitemaps) >= max_sitemaps:
+            break
         current_url, depth = to_visit.pop(0)
         if current_url in visited_sitemaps:
             continue
         visited_sitemaps.add(current_url)
 
-        try:
-            curl_b = CurlImpersonateBackend()
-            if curl_b.is_available():
-                status, xml_raw = curl_b.fetch(current_url)
-                if status in (0, 403, 429, 503) or not xml_raw:
-                    proxy = default_http_client.get_active_proxy()
-                    if proxy:
-                        status, xml_raw = curl_b.fetch(current_url, proxy=proxy)
-                if status == 200 and xml_raw:
-                    xml_text = xml_raw
-                else:
-                    status, body_bytes, _ = default_http_client.fetch(current_url, timeout=10)
-                    if status != 200 or not body_bytes:
-                        continue
-                    xml_text = _decompress_sitemap_bytes(body_bytes)
-            else:
-                status, body_bytes, _ = default_http_client.fetch(current_url, timeout=15)
-                if status != 200 or not body_bytes:
-                    continue
-                xml_text = _decompress_sitemap_bytes(body_bytes)
-        except Exception as e:
-            logger.warning(f"Failed to fetch sitemap {current_url}: {e}")
+        xml_text = _fetch_sitemap_xml(current_url)
+        if not xml_text:
+            logger.warning(f"Failed to fetch sitemap {current_url}")
             continue
 
-        articles, child_sitemaps = parse_sitemap_xml(xml_text, filter_keywords=keywords)
+        articles, child_sitemaps = parse_sitemap_xml(
+            xml_text,
+            filter_keywords=keywords,
+            window_start=window_start,
+            window_end=window_end,
+        )
 
         for art in articles:
             u = art["url"]
@@ -786,7 +827,7 @@ def fetch_wordpress_rest_articles(
 
         for post in posts:
             link = post.get("link", "").strip()
-            if not link or link in seen:
+            if not link or link in seen or is_listing_url(link):
                 continue
 
             title = post.get("title", {}).get("rendered", "")
@@ -847,6 +888,7 @@ def _channel_extract_record(
         content=content,
         backend=res.get("backend", "direct_http"),
         quality=quality,
+        discovery_source="archive" if cand.get("archive_date") else "sitemap",
     )
     return record, None
 
@@ -882,6 +924,7 @@ def _backfill_process_item(
             backend=result.backend,
             quality=result.quality,
             content_chars=result.content_chars,
+            discovery_source="archive" if cand.get("archive_date") else "sitemap",
         ))
 
     return _process_item

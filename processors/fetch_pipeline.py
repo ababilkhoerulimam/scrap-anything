@@ -10,6 +10,7 @@ from processors.cleaner import normalize_article
 from processors.content_policy import REJECT, shape_decision
 from processors.http_client import default_http_client
 from processors.record_writer import MIN_QUALITY_CHARS
+from processors.url_filters import REASON_LISTING_PAGE, is_listing_url
 
 RETRY_STATUSES = (0, 202, 403, 429, 503)
 
@@ -110,6 +111,9 @@ async def fetch_article(
     so a harvest can never read a cache by accident; the probe script passes one
     to record or replay responses.
     """
+    if is_listing_url(url):
+        return FetchResult(None, None, REASON_LISTING_PAGE)
+
     if fallback_min_content_length is None:
         fallback_min_content_length = min_content_length
 
@@ -155,7 +159,8 @@ async def fetch_article(
                 cached = html_source.read(target_url)
                 if cached is not None:
                     return cached
-            status, html = await curl_backend.fetch_async(session, target_url, **kwargs)
+            status, body = await curl_backend.fetch_async(session, target_url, **kwargs)
+            html = body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else body
             if html_source is not None:
                 html_source.write(target_url, status, html, "curl_impersonate")
             return status, html

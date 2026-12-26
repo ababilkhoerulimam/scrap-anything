@@ -13,6 +13,11 @@ logger = logging.getLogger("record_writer")
 
 PROGRESS_EVERY = 50
 
+SCHEMA_VERSION = 2
+DATE_STATUS_OK = "ok"
+DATE_STATUS_MISSING = "missing"
+DATE_STATUS_OUTSIDE = "outside_window"
+
 # Deprecated name, kept so existing configs and callers still resolve. It no
 # longer gates anything: quality comes from the body's shape (content_policy),
 # and the only length gate is MIN_BODY_CHARS. Only build_news_record and
@@ -25,6 +30,30 @@ def _utc_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def normalize_portal(portal: str, url: str = "") -> str:
+    """Returns the article host without www.; falls back to the passed portal."""
+    host = urlparse(url).netloc if url else ""
+    if not host:
+        raw = (portal or "").strip().lower()
+        if "://" in raw:
+            raw = urlparse(raw).netloc
+        host = raw.split("/")[0].split(":")[0]
+    host = host.lower().split(":")[0]
+    if host.startswith("www."):
+        host = host[4:]
+    return host
+
+
+def _date_status(publish_date: Optional[str], window_start: str, window_end: str) -> str:
+    if not publish_date or not str(publish_date).strip():
+        return DATE_STATUS_MISSING
+    if window_start or window_end:
+        day = str(publish_date).strip()[:10]
+        if (window_start and day < window_start) or (window_end and day > window_end):
+            return DATE_STATUS_OUTSIDE
+    return DATE_STATUS_OK
+
+
 def quality_of(content_chars: int, min_quality_chars: int = MIN_QUALITY_CHARS) -> str:
     """Legacy length rule: labels a body "ok" or "low" by character count.
 
@@ -32,6 +61,47 @@ def quality_of(content_chars: int, min_quality_chars: int = MIN_QUALITY_CHARS) -
     content_policy.shape_decision, which reads the body instead of its size.
     """
     return "low" if content_chars < min_quality_chars else "ok"
+
+
+def build_record(
+    url: str,
+    title: Optional[str],
+    content: str,
+    topic_id: str = "",
+    portal: str = "",
+    publish_date: Optional[str] = None,
+    archive_date: Optional[str] = None,
+    backend: str = "",
+    quality: Optional[str] = None,
+    content_chars: int = 0,
+    discovery_source: str = "",
+    window_start: str = "",
+    window_end: str = "",
+) -> Dict[str, Any]:
+    """Single canonical record shape shared by every harvester and backfill.
+
+    `portal` is always the article's host with any leading www. removed, so
+    records from sitemap, WP-REST, archive, and tag discovery land in the same
+    bucket. `date_status` reports whether publish_date is present and inside the
+    optional window (ISO YYYY-MM-DD bounds).
+    """
+    chars = content_chars or len(content)
+    return {
+        "schema_version": SCHEMA_VERSION,
+        "url": url,
+        "title": title or "",
+        "content": content,
+        "topic": topic_id or "",
+        "portal": normalize_portal(portal, url),
+        "publish_date": publish_date or "",
+        "archive_date": archive_date or "",
+        "backend": backend or "",
+        "quality": quality or quality_of(chars),
+        "content_chars": chars,
+        "harvested_at": _utc_stamp(),
+        "discovery_source": discovery_source or "",
+        "date_status": _date_status(publish_date, window_start, window_end),
+    }
 
 
 def build_news_record(
@@ -43,21 +113,24 @@ def build_news_record(
     backend: str,
     quality: Optional[str] = None,
     content_chars: int = 0,
+    discovery_source: str = "",
+    window_start: str = "",
+    window_end: str = "",
 ) -> Dict[str, Any]:
-    """Record shape for the historical news backfill output."""
-    chars = content_chars or len(content)
-    return {
-        "url": url,
-        "title": title or "",
-        "published_date": published_date or "",
-        "archive_date": archive_date or "",
-        "content": content,
-        "source": urlparse(url).netloc,
-        "backend": backend,
-        "quality": quality or quality_of(chars),
-        "content_chars": chars,
-        "harvested_at": _utc_stamp(),
-    }
+    """Backfill entry point kept as a thin wrapper over build_record."""
+    return build_record(
+        url=url,
+        title=title,
+        content=content,
+        publish_date=published_date,
+        archive_date=archive_date,
+        backend=backend,
+        quality=quality,
+        content_chars=content_chars,
+        discovery_source=discovery_source,
+        window_start=window_start,
+        window_end=window_end,
+    )
 
 
 def build_topic_record(
@@ -69,20 +142,26 @@ def build_topic_record(
     publish_date: Optional[str],
     quality: Optional[str] = None,
     content_chars: int = 0,
+    backend: str = "",
+    discovery_source: str = "",
+    window_start: str = "",
+    window_end: str = "",
 ) -> Dict[str, Any]:
-    """Record shape for the topic harvester output."""
-    chars = content_chars or len(content)
-    return {
-        "url": url,
-        "title": title or "",
-        "content": content,
-        "topic": topic_id,
-        "portal": portal,
-        "publish_date": publish_date or "",
-        "quality": quality or quality_of(chars),
-        "content_chars": chars,
-        "harvested_at": datetime.now(timezone.utc).isoformat(),
-    }
+    """Topic harvester entry point kept as a thin wrapper over build_record."""
+    return build_record(
+        url=url,
+        title=title,
+        content=content,
+        topic_id=topic_id,
+        portal=portal,
+        publish_date=publish_date,
+        backend=backend,
+        quality=quality,
+        content_chars=content_chars,
+        discovery_source=discovery_source,
+        window_start=window_start,
+        window_end=window_end,
+    )
 
 
 class JsonlSink:

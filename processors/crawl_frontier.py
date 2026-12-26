@@ -24,7 +24,7 @@ RETRY_LIMIT = 3
 
 # Reasons that describe the page rather than the attempt. Retrying them costs a
 # request and returns the same answer.
-TERMINAL_REASON_PREFIXES = ("HTTP 404", "Content shape rejected")
+TERMINAL_REASON_PREFIXES = ("HTTP 404", "Content shape rejected", "Listing page URL")
 
 
 def is_terminal(reason: Optional[str]) -> bool:
@@ -68,6 +68,7 @@ class CrawlFrontier:
                     title TEXT,
                     published_date TEXT,
                     archive_date TEXT,
+                    discovery_source TEXT DEFAULT '',
                     status TEXT NOT NULL DEFAULT 'pending',
                     discovered_at TEXT NOT NULL,
                     fetched_at TEXT,
@@ -75,6 +76,9 @@ class CrawlFrontier:
                     error_message TEXT
                 );
             """)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(crawl_frontier);").fetchall()}
+            if "discovery_source" not in columns:
+                conn.execute("ALTER TABLE crawl_frontier ADD COLUMN discovery_source TEXT DEFAULT '';")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_frontier_status ON crawl_frontier(status);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_frontier_portal ON crawl_frontier(portal);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_frontier_archive_date ON crawl_frontier(archive_date);")
@@ -99,6 +103,7 @@ class CrawlFrontier:
                 item.get("title", ""),
                 item.get("published_date", ""),
                 item.get("archive_date", ""),
+                item.get("discovery_source", ""),
                 "pending",
                 now_iso,
                 0,
@@ -110,9 +115,9 @@ class CrawlFrontier:
         with self._connection() as conn:
             cursor = conn.executemany("""
                 INSERT OR IGNORE INTO crawl_frontier (
-                    url, portal, title, published_date, archive_date,
+                    url, portal, title, published_date, archive_date, discovery_source,
                     status, discovered_at, retry_count
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
             """, rows)
             return cursor.rowcount
 
@@ -120,7 +125,7 @@ class CrawlFrontier:
         """Retrieves a batch of pending or retryable failed URLs (auto-flushes in-memory buffer first)."""
         self.flush()
         query = """
-            SELECT url, portal, title, published_date, archive_date, retry_count
+            SELECT url, portal, title, published_date, archive_date, discovery_source, retry_count
             FROM crawl_frontier
             WHERE status = 'pending' OR (status = 'failed' AND retry_count < ?)
         """
@@ -143,7 +148,7 @@ class CrawlFrontier:
         """
         self.flush()
         query = """
-            SELECT url, portal, title, published_date, archive_date, retry_count
+            SELECT url, portal, title, published_date, archive_date, discovery_source, retry_count
             FROM crawl_frontier
             WHERE status = 'pending' OR (status = 'failed' AND retry_count < ?)
         """

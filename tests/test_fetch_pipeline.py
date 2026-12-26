@@ -90,6 +90,15 @@ class TestFetchArticleLadder(unittest.TestCase):
         self.assertGreaterEqual(len(res.content), 150)
         self.assertEqual(channel.calls, 0)
 
+    def test_direct_success_accepts_bytes_from_async_backend(self):
+        curl = FakeCurlBackend([(200, ARTICLE_HTML.encode("utf-8"))])
+        channel = FakeChannel({'status': 'success', 'content': 'x' * 200})
+        res = self._run(curl, channel)
+        self.assertIsNone(res.reason)
+        self.assertEqual(res.backend, 'curl_impersonate')
+        self.assertGreaterEqual(len(res.content), 150)
+        self.assertEqual(channel.calls, 0)
+
     def test_direct_success_fills_the_title_from_the_page(self):
         curl = FakeCurlBackend([(200, ARTICLE_HTML_WITH_TITLE)])
         channel = FakeChannel({'status': 'success', 'content': 'x' * 200})
@@ -233,30 +242,43 @@ class TestFetchArticleLadder(unittest.TestCase):
         self.assertEqual(channel.calls, 1)
 
 
+CANONICAL_RECORD_KEYS = {
+    "schema_version", "url", "title", "content", "topic", "portal",
+    "publish_date", "archive_date", "backend", "quality", "content_chars",
+    "harvested_at", "discovery_source", "date_status",
+}
+
+
 class TestRecordShapes(unittest.TestCase):
-    """Locks the exact key set of both harvest record schemas."""
+    """Locks the canonical record schema shared by every harvester."""
 
     def test_news_record_keys(self):
-        rec = build_news_record("https://a.example.com/x", "T", "2026-01-01", "", "body", "curl_impersonate")
-        self.assertEqual(
-            set(rec),
-            {
-                "url", "title", "published_date", "archive_date", "content",
-                "source", "backend", "quality", "content_chars", "harvested_at",
-            },
-        )
-        self.assertEqual(rec["source"], "a.example.com")
+        rec = build_news_record("https://www.a.example.com/x", "T", "2026-01-01", "", "body", "curl_impersonate")
+        self.assertEqual(set(rec), CANONICAL_RECORD_KEYS)
+        self.assertEqual(rec["portal"], "a.example.com")
+        self.assertEqual(rec["schema_version"], 2)
+        self.assertEqual(rec["date_status"], "ok")
+        self.assertEqual(rec["discovery_source"], "")
 
     def test_topic_record_keys(self):
         rec = build_topic_record("https://a.example.com/x", "T", "body", "sports", "detik", "2026-01-01")
-        self.assertEqual(
-            set(rec),
-            {
-                "url", "title", "content", "topic", "portal", "publish_date",
-                "quality", "content_chars", "harvested_at",
-            },
-        )
+        self.assertEqual(set(rec), CANONICAL_RECORD_KEYS)
         self.assertEqual(rec["topic"], "sports")
+        self.assertEqual(rec["portal"], "a.example.com")
+
+    def test_date_status_missing_and_outside_window(self):
+        missing = build_topic_record("https://a.example.com/x", "T", "body", "sports", "", "")
+        self.assertEqual(missing["date_status"], "missing")
+        outside = build_topic_record(
+            "https://a.example.com/x", "T", "body", "sports", "", "2025-01-01T10:00:00+07:00",
+            window_start="2025-12-26", window_end="2026-12-26",
+        )
+        self.assertEqual(outside["date_status"], "outside_window")
+        inside = build_topic_record(
+            "https://a.example.com/x", "T", "body", "sports", "", "2026-01-01T10:00:00+07:00",
+            window_start="2025-12-26", window_end="2026-12-26",
+        )
+        self.assertEqual(inside["date_status"], "ok")
 
     def test_news_record_without_quality_uses_the_deprecated_length_rule(self):
         # build_news_record is unchanged on purpose; this locks the fallback for

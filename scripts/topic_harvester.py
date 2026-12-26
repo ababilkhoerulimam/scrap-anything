@@ -12,7 +12,6 @@ import json
 import logging
 from multiprocessing import Process
 import sys
-from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -32,9 +31,11 @@ from processors.cli_support import configure_proxy
 from processors.fetch_pipeline import fetch_article
 from processors.record_writer import MIN_QUALITY_CHARS, build_topic_record
 from processors.topic_config import TopicConfig, load_topic_config
-from processors.portal_catalog import resolve_topic_portals, wp_api_base_for
+from processors.discovery import derive_tag_slugs, discover_tag_pages, fetch_wordpress_rest_search
+from processors.portal_catalog import probe_wp_rest, resolve_topic_portals, wp_api_base_for
+from processors.portal_pacing import SLOW_PORTAL_DOMAINS
 from processors.worker_loop import run_async_worker
-from scripts.sitemap_backfill import fetch_sitemap_urls, fetch_wordpress_rest_articles
+from scripts.sitemap_backfill import fetch_sitemap_urls
 
 logging.basicConfig(
     level=logging.INFO,
@@ -154,46 +155,77 @@ def discover_topic_articles(
 
     logger.info(f"[*] Discovering candidates for topic '{topic_id}' across {len(resolved_portals)} portals ({len(keywords)} keywords)")
 
-    now = datetime.now(timezone.utc)
-    start_dt = now - timedelta(days=days)
-    start_date_str = start_dt.strftime("%Y-%m-%d")
-    end_date_str = now.strftime("%Y-%m-%d")
+    start_date_str, end_date_str = cfg.discovery.resolve_window(days)
+    max_urls = min(limit_per_portal, cfg.discovery.max_urls_per_portal)
+    enabled_sources = set(cfg.discovery.sources)
+    tag_slugs = derive_tag_slugs(keywords, cfg.discovery.tag_slugs, topic_name=cfg.topic.name)
 
     total_discovered = 0
 
     for p in resolved_portals:
         portal_id = p.portal_id
         logger.info(f"[*] Probing portal: {p.name} ({p.domain}) via {p.adapter}")
-        portal_items = []
+        by_url: Dict[str, Dict[str, Any]] = {}
 
-        if p.adapter == "wordpress_rest":
+        def add(items: List[Dict[str, Any]], source: str) -> None:
+            for item in items:
+                url = item.get("url")
+                if not url or url in by_url:
+                    continue
+                entry = dict(item)
+                entry["discovery_source"] = source
+                by_url[url] = entry
+
+        wp_items: List[Dict[str, Any]] = []
+        if "wordpress_rest" in enabled_sources:
             wp_base = p.wp_api_base or f"https://{p.domain}/wp-json/wp/v2"
-            try:
-                wp_articles = fetch_wordpress_rest_articles(
-                    portal=portal_id,
-                    base_api_url=wp_base,
-                    start_date=start_date_str,
-                    end_date=end_date_str,
-                    max_articles=limit_per_portal,
-                    filter_keywords=keywords,
-                )
-                for a in wp_articles:
-                    portal_items.append({"url": a["url"], "published_date": a.get("published_date", "")})
-            except Exception as e:
-                logger.warning(f"[-] WP-REST failed for {p.domain}: {e}")
+            wp_ok = p.adapter == "wordpress_rest" or probe_wp_rest(p.domain, wp_base)
+            if wp_ok:
+                try:
+                    wp_items = fetch_wordpress_rest_search(
+                        portal=portal_id,
+                        base_api_url=wp_base,
+                        start_date=start_date_str,
+                        end_date=end_date_str,
+                        search_terms=keywords,
+                        max_articles=max_urls,
+                        domain=p.domain,
+                    )
+                    add(wp_items, "wordpress_rest")
+                except Exception as e:
+                    logger.warning(f"[-] WP-REST search failed for {p.domain}: {e}")
 
-        elif p.adapter == "sitemap":
+        if "sitemap" in enabled_sources and not wp_items:
             sitemap_url = p.sitemap_url or f"https://{p.domain}/sitemap.xml"
             try:
                 sm_items = fetch_sitemap_urls(
                     sitemap_url,
                     filter_keywords=keywords,
-                    max_urls=limit_per_portal,
+                    max_urls=max_urls,
+                    max_sitemaps=cfg.discovery.max_sitemaps,
+                    window_start=start_date_str,
+                    window_end=end_date_str,
                 )
-                portal_items.extend(sm_items)
+                add(sm_items, "sitemap")
             except Exception as e:
                 logger.warning(f"[-] Sitemap failed for {p.domain}: {e}")
 
+        if "tag" in enabled_sources and tag_slugs:
+            try:
+                tag_items = discover_tag_pages(
+                    domain=p.domain,
+                    slugs=tag_slugs,
+                    start_date=start_date_str,
+                    end_date=end_date_str,
+                    keywords=keywords,
+                    max_pages=cfg.discovery.max_tag_pages,
+                    max_urls=max_urls,
+                )
+                add(tag_items, "tag")
+            except Exception as e:
+                logger.warning(f"[-] Tag pages failed for {p.domain}: {e}")
+
+        portal_items = list(by_url.values())
         if portal_items:
             queued = frontier.add_candidates(portal_items, portal=portal_id)
             total_discovered += queued
@@ -211,6 +243,8 @@ async def _async_crawl_worker_loop(
     db_path: str,
     concurrency: int = 25,
     limit_per_worker: int = 50000,
+    window_start: str = "",
+    window_end: str = "",
 ):
     """Event loop for one CPU core process, streaming requests via AsyncQueue (direct-first)."""
     curl_backend = CurlImpersonateBackend()
@@ -242,6 +276,10 @@ async def _async_crawl_worker_loop(
             publish_date=item.get("published_date", ""),
             quality=result.quality,
             content_chars=result.content_chars,
+            backend=result.backend or "",
+            discovery_source=item.get("discovery_source", ""),
+            window_start=window_start,
+            window_end=window_end,
         ))
 
     try:
@@ -254,6 +292,7 @@ async def _async_crawl_worker_loop(
             limit_per_worker=limit_per_worker,
             label=f"[Core-{worker_id}]",
             interleave=True,
+            slow_domains=SLOW_PORTAL_DOMAINS,
         )
     finally:
         frontier.flush()
@@ -271,6 +310,8 @@ def _worker_process_entrypoint(
     db_path: str,
     concurrency: int = 25,
     limit_per_worker: int = 50000,
+    window_start: str = "",
+    window_end: str = "",
 ):
     """Top-level process entrypoint for multiprocessing spawn."""
     asyncio.run(
@@ -281,6 +322,8 @@ def _worker_process_entrypoint(
             db_path=db_path,
             concurrency=concurrency,
             limit_per_worker=limit_per_worker,
+            window_start=window_start,
+            window_end=window_end,
         )
     )
 
@@ -290,7 +333,6 @@ def harvest_topic(
     days: int = 365,
     cores: int = 2,
     concurrency: int = 25,
-    workers: Optional[int] = None,
     limit: int = 100000,
     resume: bool = False,
     stats_only: bool = False,
@@ -302,6 +344,7 @@ def harvest_topic(
     """
     cfg = load_topic_config(topic_name)
     topic_id = cfg.topic.id
+    window_start, window_end = cfg.discovery.resolve_window(days)
     output_file = output_override or str(cfg.get_output_path())
     db_path = f"data/state/crawl_{topic_id}_frontier.db"
     if cfg.output and cfg.output.min_quality_chars != MIN_QUALITY_CHARS:
@@ -328,6 +371,10 @@ def harvest_topic(
         frontier.close()
         return
 
+    if resume:
+        reset_count = frontier.reset_in_progress()
+        logger.info("[*] Resume active: reset %s previously in_progress URLs to pending", reset_count)
+
     if not resume:
         logger.info(f"[*] Starting discovery phase for topic '{topic_id}' (past {days} days)...")
         discover_topic_articles(cfg, frontier, days=days)
@@ -352,6 +399,8 @@ def harvest_topic(
                 db_path=db_path,
                 concurrency=concurrency,
                 limit_per_worker=limit,
+                window_start=window_start,
+                window_end=window_end,
             )
         )
     else:
@@ -363,7 +412,7 @@ def harvest_topic(
             part_files.append(p_file)
             p = Process(
                 target=_worker_process_entrypoint,
-                args=(i, topic_id, str(p_file), db_path, concurrency, limit_per_core),
+                args=(i, topic_id, str(p_file), db_path, concurrency, limit_per_core, window_start, window_end),
             )
             processes.append(p)
             p.start()
@@ -542,7 +591,6 @@ if __name__ == "__main__":
     harv_parser = subparsers.add_parser("harvest", help="Run discovery and extraction for topic")
     harv_parser.add_argument("--topic", "-t", required=True, help="Topic ID (e.g. karhutla)")
     harv_parser.add_argument("--days", "-d", type=int, default=365, help="Past days to crawl (default: 365)")
-    harv_parser.add_argument("--workers", "-w", type=int, default=16, help="Worker threads (default: 16)")
     harv_parser.add_argument("--limit", "-l", type=int, default=100000, help="Article harvest limit")
     harv_parser.add_argument("--resume", "-r", action="store_true", help="Resume pending frontier queue")
     harv_parser.add_argument("--stats", action="store_true", help="Display topic frontier stats")
@@ -589,7 +637,6 @@ if __name__ == "__main__":
         harvest_topic(
             topic_name=args.topic,
             days=args.days,
-            workers=args.workers,
             limit=args.limit,
             resume=args.resume,
             stats_only=args.stats,

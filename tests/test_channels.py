@@ -1047,6 +1047,30 @@ class CurlSessionReplayTests(unittest.TestCase):
         self.assertIsNone(sent["cookies"])
         self.assertNotIn("User-Agent", sent["headers"])
 
+    def test_fetch_async_returns_bytes(self):
+        import asyncio
+        backend = self._backend()
+
+        class BytesSession:
+            status_code = 200
+            content = b"<html>ok</html>"
+            text = "<html>ok</html>"
+
+            async def get(self, url, **kwargs):
+                return self
+
+        status, body = asyncio.run(backend.fetch_async(BytesSession(), "https://example.com/a"))
+        self.assertEqual(status, 200)
+        self.assertIsInstance(body, bytes)
+        self.assertEqual(body, b"<html>ok</html>")
+
+        status, body = asyncio.run(
+            backend.fetch_async(FakeAsyncSession(status=200, text="<p>x</p>"), "https://example.com/a")
+        )
+        self.assertEqual(status, 200)
+        self.assertIsInstance(body, bytes)
+        self.assertEqual(body, b"<p>x</p>")
+
 
 if __name__ == "__main__":
     unittest.main()

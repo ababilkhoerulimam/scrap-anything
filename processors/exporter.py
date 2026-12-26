@@ -219,10 +219,10 @@ class SportsAnalyticsExporter:
                             batch.append((
                                 url,
                                 item.get("title", ""),
-                                normalize_timestamp(item.get("published_date", "")),
+                                normalize_timestamp(item.get("publish_date") or item.get("published_date", "")),
                                 item.get("summary", ""),
                                 item.get("author", ""),
-                                item.get("source", ""),
+                                item.get("portal") or item.get("source", ""),
                                 item.get("backend", ""),
                                 item.get("sport", sport_name),
                                 item.get("content", ""),

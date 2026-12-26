@@ -1,0 +1,75 @@
+"""URL classification and the listing-page gate in discovery and fetch."""
+
+import asyncio
+import unittest
+
+from processors.fetch_pipeline import fetch_article
+from processors.url_filters import (
+    ARTICLE,
+    LISTING,
+    REASON_LISTING_PAGE,
+    UNKNOWN,
+    classify_url,
+    is_listing_url,
+)
+
+
+class ClassifyUrlTests(unittest.TestCase):
+    def test_tag_pages_are_listing(self):
+        self.assertEqual(classify_url("https://www.tvonenews.com/tag/amran-sulaiman"), LISTING)
+        self.assertEqual(classify_url("https://www.tvonenews.com/tag/andi-amran-sulaiman"), LISTING)
+
+    def test_index_category_search_are_listing(self):
+        for url in (
+            "https://news.detik.com/indeks?date=12/26/2025",
+            "https://www.liputan6.com/indeks/2026/01/02",
+            "https://www.kompas.com/kategori/berita",
+            "https://x.example.com/category/politik",
+            "https://x.example.com/search?q=amran",
+            "https://x.example.com/page/2",
+            "https://x.example.com/",
+            "https://x.example.com",
+        ):
+            self.assertEqual(classify_url(url), LISTING, url)
+
+    def test_article_pages_are_article(self):
+        for url in (
+            "https://news.detik.com/berita/d-8278833/bambang-soesatyo-apresiasi-terobosan-mentan-amran-tahun-2025",
+            "https://www.liputan6.com/news/read/123456/amran-sulaiman",
+            "https://www.kompas.com/tren/read/2026/01/02/123456789/amran",
+            "https://fajar.co.id/2026/10/22/judul-artikel/",
+            "https://www.balipost.com/news/2026/10/20/590529/Jadwal-Liga.html",
+        ):
+            self.assertEqual(classify_url(url), ARTICLE, url)
+
+    def test_malformed_urls_are_unknown(self):
+        for url in ("", "not a url", "ftp://x.example.com/a", "/relative/path"):
+            self.assertEqual(classify_url(url), UNKNOWN, url)
+        self.assertFalse(is_listing_url("https://x.example.com/2026/01/02/judul"))
+
+
+class ListingGateTests(unittest.TestCase):
+    def test_fetch_article_rejects_listing_without_touching_backend(self):
+        class ExplodingBackend:
+            async def fetch_async(self, *args, **kwargs):
+                raise AssertionError("listing page must not be fetched")
+
+        class ExplodingChannel:
+            def extract(self, *args, **kwargs):
+                raise AssertionError("listing page must not be extracted")
+
+        result = asyncio.run(
+            fetch_article(
+                object(),
+                ExplodingBackend(),
+                ExplodingChannel(),
+                "https://www.tvonenews.com/tag/amran-sulaiman",
+                min_content_length=120,
+            )
+        )
+        self.assertIsNone(result.content)
+        self.assertEqual(result.reason, REASON_LISTING_PAGE)
+
+
+if __name__ == "__main__":
+    unittest.main()

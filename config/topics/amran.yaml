@@ -1,0 +1,50 @@
+# Topic Configuration: Andi Amran Sulaiman
+# 1-year news harvest (2025-12-26 s.d. 2026-12-26)
+
+topic:
+  id: "amran"
+  name: "Andi Amran Sulaiman"
+  description: "Liputan tentang Andi Amran Sulaiman: pernyataan, kebijakan pertanian, agenda, dan pemberitaan politik terkait."
+  default_output: "data/raw/news/amran.jsonl"
+  default_dapt_output: "data/processed/nusabert_amran_dapt.txt"
+
+keywords:
+  nama_lengkap:
+    - "andi amran sulaiman"
+    - "amran sulaiman"
+    - "andi arman sulaiman"
+    - "arman sulaiman"
+  varian_nama:
+    - "amran"
+    - "andi amran"
+    - "andi arman"
+  jabatan:
+    - "menteri pertanian amran"
+    - "menteri pertanian andi amran"
+    - "wapres amran"
+    - "wakil presiden amran"
+    - "wapres andi amran"
+
+portals:
+  presets:
+    - "all_66_catalog"
+  include: []
+  exclude: []
+
+discovery:
+  window_start: "2025-12-26"
+  window_end: "2026-12-26"
+  max_sitemaps: 40
+  max_urls_per_portal: 5000
+  max_tag_pages: 60
+  tag_slugs:
+    - "andi-amran-sulaiman"
+    - "amran-sulaiman"
+  sources:
+    - "wordpress_rest"
+    - "sitemap"
+    - "tag"
+
+output:
+  format: "jsonl"
+  min_word_count: 50

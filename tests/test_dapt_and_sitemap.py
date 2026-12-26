@@ -332,18 +332,23 @@ class BackfillProcessItemTests(unittest.TestCase):
         self.assertEqual(
             set(sink.emitted[0]),
             {
+                "schema_version",
                 "url",
                 "title",
-                "published_date",
-                "archive_date",
                 "content",
-                "source",
+                "topic",
+                "portal",
+                "publish_date",
+                "archive_date",
                 "backend",
                 "quality",
                 "content_chars",
                 "harvested_at",
+                "discovery_source",
+                "date_status",
             },
         )
+        self.assertEqual(sink.emitted[0]["portal"], "detik.com")
         self.assertEqual(sink.emitted[0]["quality"], "low")
         self.assertEqual(sink.emitted[0]["content_chars"], 20)
 
