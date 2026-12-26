@@ -149,6 +149,45 @@ class TestSitemapParser(unittest.TestCase):
         self.assertIn("antaranews.com/sepak-bola/arsip/2026-10-18", antara_urls[0])
 
 
+class SitemapFetchTimeoutTests(unittest.TestCase):
+    def test_slow_sitemap_gets_extended_timeout(self):
+        from scripts import sitemap_backfill as sb
+
+        seen = {}
+
+        def fake_fetch(url, timeout=6.0, use_jitter=None, **kwargs):
+            seen["timeout"] = timeout
+            return 200, b"<urlset></urlset>", {}
+
+        with patch.object(sb.default_http_client, "fetch", side_effect=fake_fetch):
+            xml = sb._fetch_sitemap_xml("https://www.tribunnews.com/nasional/sitemap-web.xml")
+
+        self.assertEqual(xml, "<urlset></urlset>")
+        self.assertGreaterEqual(seen["timeout"], 20)
+
+    def test_curl_fallback_uses_extended_timeout(self):
+        from scripts import sitemap_backfill as sb
+
+        class FakeCurl:
+            timeout = None
+
+            def __init__(self, timeout=10):
+                FakeCurl.timeout = timeout
+
+            def is_available(self):
+                return True
+
+            def fetch(self, url, proxy=None):
+                return 200, "<urlset><url/></urlset>"
+
+        with patch.object(sb.default_http_client, "fetch", side_effect=TimeoutError("slow")), \
+             patch.object(sb, "CurlImpersonateBackend", FakeCurl):
+            xml = sb._fetch_sitemap_xml("https://www.tribunnews.com/nasional/sitemap-web.xml")
+
+        self.assertEqual(xml, "<urlset><url/></urlset>")
+        self.assertGreaterEqual(FakeCurl.timeout, 20)
+
+
 class TestDAPTCorpusBuilder(unittest.TestCase):
     """Verifies DAPT text sanitization and corpus generation for NusaBERT MLM."""
 

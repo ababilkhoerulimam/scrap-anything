@@ -53,6 +53,9 @@ from processors.worker_loop import run_async_worker
 
 logger = logging.getLogger("sitemap_backfill")
 
+# Tribunnews child sitemaps can take 12s+ to answer; a 10s cap dropped them.
+_SITEMAP_FETCH_TIMEOUT = 20.0
+
 # Default football-specific path and title keyword filters (Exhaustive Indonesian & International taxonomy)
 DEFAULT_FOOTBALL_KEYWORDS = [
     # 1. Core General Football Terms
@@ -445,16 +448,18 @@ def _fetch_sitemap_xml(current_url: str) -> Optional[str]:
     curl_cffi is built for anti-bot HTML pages; on some portals it stalls to its
     full timeout on plain XML while urllib answers in a fraction of a second.
     The curl path stays as fallback for hosts that reject the stdlib client.
+    Tribunnews serves some child sitemaps slowly (12s+), so the timeout is
+    wider than the generic HTML fetch timeout.
     """
     try:
-        status, body_bytes, _ = default_http_client.fetch(current_url, timeout=10, use_jitter=False)
+        status, body_bytes, _ = default_http_client.fetch(current_url, timeout=_SITEMAP_FETCH_TIMEOUT, use_jitter=False)
         if status == 200 and body_bytes:
             return _decompress_sitemap_bytes(body_bytes)
     except Exception:
         pass
 
     try:
-        curl_b = CurlImpersonateBackend()
+        curl_b = CurlImpersonateBackend(timeout=int(_SITEMAP_FETCH_TIMEOUT))
         if curl_b.is_available():
             status, xml_raw = curl_b.fetch(current_url)
             if status in (0, 403, 429, 503) or not xml_raw:
