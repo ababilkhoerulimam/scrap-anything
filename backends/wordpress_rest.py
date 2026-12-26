@@ -47,12 +47,17 @@ def endpoint_for(base_api: str, url: str) -> Optional[str]:
     return f"{base}?slug={quote(slug)}&_fields={_FIELDS}"
 
 
-def parse_post_payload(body: bytes) -> Optional[Dict[str, str]]:
-    """Turns a WP-REST single-post response into {content, title}, or None."""
+def parse_post_payload(body: bytes | str) -> Optional[Dict[str, str]]:
+    """Turns a WP-REST single-post response into {content, title}, or None.
+
+    curl_cffi's async transport hands back text while urllib hands back bytes,
+    so both are accepted here instead of assuming one caller's wire type.
+    """
     if not body:
         return None
+    text = body if isinstance(body, str) else body.decode("utf-8", "replace")
     try:
-        items = json.loads(body.decode("utf-8", "replace"))
+        items = json.loads(text)
     except ValueError:
         return None
     if not isinstance(items, list) or not items:

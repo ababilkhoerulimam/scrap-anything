@@ -92,6 +92,12 @@ class PayloadTests(unittest.TestCase):
         self.assertGreater(len(parsed["content"]), 200)
         self.assertEqual(parsed["title"], "Judul WP")
 
+    def test_valid_payload_as_text(self):
+        # curl_cffi's async transport returns resp.text, not bytes.
+        parsed = parse_post_payload(_wp_payload().decode("utf-8"))
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["title"], "Judul WP")
+
     def test_empty_list(self):
         self.assertIsNone(parse_post_payload(b"[]"))
 
