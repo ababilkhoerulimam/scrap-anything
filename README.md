@@ -111,6 +111,34 @@ python cli.py topic harvest --topic ikn --days 90 --resume
 python cli.py topic harvest --topic sports --stats
 ```
 
+### Historical news backfill
+
+Use the topic backfill for Indonesian news published in an inclusive date
+range (WIB). The Detik News and Liputan6 archive adapters scan dated pages.
+The topic configuration supplies the article keywords and default portal
+selection. Use repeatable portal flags to narrow the run.
+
+```bash
+python cli.py topic backfill --topic prabowo --start-date 2024-10-20 --end-date 2026-12-25 --portal detik.com --portal liputan6.com --archive-pages 2 --archive-query demo --archive-query "unjuk rasa"
+```
+
+Archive query terms discover extra headlines, for example protest headlines
+that omit a person's name. The extracted article still needs a topic keyword.
+
+Add repeatable `--query` flags to run monthly, site-specific Brave searches.
+Set the Brave API key in the `BRAVE_SEARCH_API_KEY` environment variable. Use
+`--no-archive` to run only web search. You can also import candidate URLs from
+another search tool using `--search-results`. Each JSONL line needs a `url`
+and a `queries` array of provenance strings.
+
+```bash
+python cli.py topic backfill --topic prabowo --start-date 2024-10-20 --end-date 2024-12-31 --no-archive --portal antaranews.com --query "Prabowo" --query "demo mahasiswa Prabowo"
+```
+
+The date-specific JSONL stores `discovery_queries` with each article. The
+harvester checks the publisher's publication date and deduplicates normalized
+URLs and identical bodies. A rerun merges records into the same output.
+
 ### Social Media Harvesting
 
 Mine public discussions across YouTube and Twitter:

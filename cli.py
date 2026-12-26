@@ -7,7 +7,9 @@ Usage:
 """
 
 import argparse
+from datetime import date
 import json
+from pathlib import Path
 import sys
 
 from doctor import run_doctor, format_doctor_report
@@ -143,6 +145,20 @@ def main():
     t_harv.add_argument("--resume", "-r", action="store_true", help="Resume pending frontier queue")
     t_harv.add_argument("--stats", action="store_true", help="Display topic frontier stats")
     t_harv.add_argument("--output", "-o", default=None, help="Output JSONL file path")
+
+    t_backfill = topic_subparsers.add_parser("backfill", help="Harvest dated news archives and portal search results")
+    t_backfill.add_argument("--topic", "-t", required=True, help="Topic ID or YAML path")
+    t_backfill.add_argument("--start-date", required=True, type=date.fromisoformat)
+    t_backfill.add_argument("--end-date", required=True, type=date.fromisoformat)
+    t_backfill.add_argument("--portal", action="append", help="Portal domain. Repeat to select several.")
+    t_backfill.add_argument("--archive-pages", type=int, default=2, help="Archive pages per day")
+    t_backfill.add_argument("--archive-query", action="append", default=[], help="Additional archive headline term. Repeat to add more.")
+    t_backfill.add_argument("--no-archive", action="store_true", help="Skip dated portal indexes")
+    t_backfill.add_argument("--query", action="append", default=[], help="Search term for Brave. Repeat to add more.")
+    t_backfill.add_argument("--search-pages", type=int, default=1, help="Brave result pages per query, portal and month")
+    t_backfill.add_argument("--search-results", type=Path, help="Import candidate JSONL with url and queries fields")
+    t_backfill.add_argument("--workers", type=int, default=6)
+    t_backfill.add_argument("--output", "-o", type=Path)
 
     t_exp = topic_subparsers.add_parser("export", help="Export harvested JSONL to Parquet/SQLite/DuckDB")
     t_exp.add_argument("--topic", "-t", required=True, help="Topic ID")
@@ -397,6 +413,15 @@ def main():
                 stats_only=args.stats,
                 output_override=args.output,
             )
+
+        elif args.topic_action == "backfill":
+            from requests import RequestException
+            from scripts.topic_backfill import run_backfill
+
+            try:
+                print(json.dumps(run_backfill(args), indent=2))
+            except (ValueError, OSError, RequestException) as exc:
+                parser.exit(1, f"Backfill failed: {exc}\n")
 
         elif args.topic_action == "export":
             res = export_topic_dataset(args.topic, format_type=args.format, out_path=args.output)

@@ -1,0 +1,50 @@
+topic:
+  id: prabowo
+  name: Berita Prabowo Subianto
+  description: Liputan tentang Prabowo Subianto, termasuk pidato, kebijakan, agenda, dan tanggapan.
+  default_output: data/raw/news/prabowo.jsonl
+
+keywords:
+  nama:
+    - prabowo
+    - prabowo subianto
+    - presiden prabowo
+    - pak prabowo
+    - parabowo
+    - prabwo
+  pidato_dan_pernyataan:
+    - pidato prabowo
+    - pudato prabowo
+    - pidato presiden prabowo
+    - transkrip pidato prabowo
+    - sambutan prabowo
+    - amanat prabowo
+    - pernyataan prabowo
+    - arahan presiden prabowo
+  kabinet_dan_kebijakan:
+    - prabowo rapat kabinet
+    - prabowo panggil menteri
+    - prabowo umumkan kebijakan
+    - prabowo anggaran
+    - prabowo makan bergizi gratis
+  agenda_dan_diplomasi:
+    - prabowo kunjungan kerja
+    - agenda presiden prabowo
+    - prabowo kunjungan luar negeri
+    - prabowo pertemuan bilateral
+  respons:
+    - respons atas pidato prabowo
+    - kritik terhadap prabowo
+    - tanggapan atas pernyataan prabowo
+    - cek fakta pernyataan prabowo
+
+portals:
+  presets:
+    - national_wire
+  include:
+    - cnbcindonesia.com
+    - bisnis.com
+    - katadata.co.id
+
+social:
+  enabled: false
