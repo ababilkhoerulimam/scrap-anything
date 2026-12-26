@@ -34,7 +34,7 @@ portals:
 discovery:
   window_start: "2025-12-26"
   window_end: "2026-12-26"
-  max_sitemaps: 40
+  max_sitemaps: 80
   max_urls_per_portal: 5000
   max_tag_pages: 60
   tag_slugs:
