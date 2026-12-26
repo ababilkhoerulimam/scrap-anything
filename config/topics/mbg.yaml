@@ -1,0 +1,60 @@
+# Topic Configuration: Makan Bergizi Gratis (MBG)
+# 1-year news harvest (2025-12-26 s.d. 2026-12-26)
+
+topic:
+  id: "mbg"
+  name: "Makan Bergizi Gratis (MBG)"
+  description: "Liputan tentang program Makan Bergizi Gratis (MBG): kebijakan Badan Gizi Nasional, operasional SPPG, anggaran, dan insiden keracunan."
+  default_output: "data/raw/news/mbg.jsonl"
+  default_dapt_output: "data/processed/nusabert_mbg_dapt.txt"
+
+keywords:
+  program:
+    - "makan bergizi gratis"
+    - "program makan bergizi"
+    - "makan bergizi"
+    - "mbg"
+    - "program mbg"
+    - "makan siang gratis"
+  kelembagaan:
+    - "badan gizi nasional"
+    - "bgn"
+    - "sppg"
+    - "satuan pelayanan pemenuhan gizi"
+    - "dapur sppg"
+    - "dapur mbg"
+  isu:
+    - "keracunan mbg"
+    - "keracunan makan bergizi"
+    - "keracunan sppg"
+    - "anggaran mbg"
+    - "anggaran makan bergizi gratis"
+    - "korupsi mbg"
+
+portals:
+  presets:
+    - "expanded_catalog"
+  include: []
+  exclude: []
+
+discovery:
+  window_start: "2025-12-26"
+  window_end: "2026-12-26"
+  max_sitemaps: 80
+  max_urls_per_portal: 5000
+  max_tag_pages: 60
+  tag_slugs:
+    - "makan-bergizi-gratis"
+    - "mbg"
+    - "program-mbg"
+    - "badan-gizi-nasional"
+    - "sppg"
+    - "keracunan-mbg"
+  sources:
+    - "wordpress_rest"
+    - "sitemap"
+    - "tag"
+
+output:
+  format: "jsonl"
+  min_word_count: 50
