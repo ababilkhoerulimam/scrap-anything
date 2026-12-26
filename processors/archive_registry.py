@@ -1,0 +1,114 @@
+"""Data-driven registry of dated news archive index pages.
+
+Each entry in config/portal_archives.json maps a portal domain to the index
+page that lists every article published on one day, the URL pattern that
+separates articles from navigation, and the pagination cap. Both the backfill
+CLI and topic discovery read this registry instead of hardcoding portals.
+
+Entry fields:
+  template_url   page template; {day:%Y-%m-%d} and {page} are filled per request
+  article_regex  regex matched against the article URL path
+  max_pages      pagination ceiling per day (stops earlier on an empty page)
+  date_in_url    article URLs carry the publication date (YYYY/MM/DD or a
+                 compact YYYYMMDDHHMMSS timestamp)
+  method         HTTP method for the index page (GET by default, POST when set)
+  form_template  urlencoded form body template for POST indexes
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
+from typing import Dict, Optional
+from urllib.parse import parse_qsl, urlsplit
+
+logger = logging.getLogger("archive_registry")
+
+ARCHIVES_PATH = Path("config/portal_archives.json")
+
+_DATE_PATH_RE = re.compile(r"/(20\d\d)[/-](\d{2})[/-](\d{2})(?:/|$)")
+_DATE_COMPACT_RE = re.compile(r"/(20\d\d)(\d{2})(\d{2})\d{6}-")
+
+
+@dataclass(frozen=True)
+class ArchiveSpec:
+    domain: str
+    template_url: str
+    article_regex: re.Pattern
+    max_pages: int = 1
+    date_in_url: bool = False
+    method: str = "GET"
+    form_template: str = ""
+
+    def page_url(self, day: date, page: int) -> str:
+        return self.template_url.format(day=day, page=page)
+
+    def form_data(self, day: date, page: int) -> Optional[Dict[str, str]]:
+        if self.method != "POST":
+            return None
+        body = self.form_template.format(day=day, page=page)
+        return dict(parse_qsl(body, keep_blank_values=True))
+
+
+def article_date(url: str, spec: ArchiveSpec) -> Optional[date]:
+    """Publication date read from an article URL when the portal puts it there."""
+    if not spec.date_in_url:
+        return None
+    path = urlsplit(url).path
+    for pattern in (_DATE_PATH_RE, _DATE_COMPACT_RE):
+        match = pattern.search(path)
+        if match:
+            try:
+                return date(int(match.group(1)), int(match.group(2)), int(match.group(3)))
+            except ValueError:
+                continue
+    return None
+
+
+def load_archive_registry(path: Optional[Path] = None) -> Dict[str, ArchiveSpec]:
+    """Loads verified archive specs keyed by lowercase domain; bad entries are skipped."""
+    registry_path = Path(path) if path else ARCHIVES_PATH
+    try:
+        raw = json.loads(registry_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        logger.warning("archive registry unreadable path=%s err=%s", registry_path, exc)
+        return {}
+    if not isinstance(raw, dict):
+        logger.warning("archive registry must be a JSON object path=%s", registry_path)
+        return {}
+    specs: Dict[str, ArchiveSpec] = {}
+    for domain, entry in raw.items():
+        if not isinstance(entry, dict):
+            continue
+        try:
+            template_url = str(entry["template_url"]).strip()
+            article_regex = re.compile(str(entry["article_regex"]), re.I)
+        except (KeyError, re.error) as exc:
+            logger.warning("archive registry entry skipped domain=%s err=%s", domain, exc)
+            continue
+        if not template_url or "://" not in template_url:
+            logger.warning("archive registry entry skipped domain=%s err=template_url", domain)
+            continue
+        method = str(entry.get("method", "GET")).upper()
+        form_template = str(entry.get("form_template", ""))
+        if method == "POST" and not form_template:
+            logger.warning("archive registry entry skipped domain=%s err=form_template", domain)
+            continue
+        try:
+            max_pages = max(1, int(entry.get("max_pages", 1)))
+        except (TypeError, ValueError):
+            max_pages = 1
+        specs[domain.strip().lower()] = ArchiveSpec(
+            domain=domain.strip().lower(),
+            template_url=template_url,
+            article_regex=article_regex,
+            max_pages=max_pages,
+            date_in_url=bool(entry.get("date_in_url", False)),
+            method=method,
+            form_template=form_template,
+        )
+    return specs

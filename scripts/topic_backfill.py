@@ -1,12 +1,10 @@
 """Historical news discovery for any configured topic."""
 
-from calendar import monthrange
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta, timezone
+from datetime import timedelta, timezone
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -17,23 +15,18 @@ from dateutil.parser import isoparse
 import requests
 
 from channels.portal_news import extract_clean_article_text, extract_title
+from processors.archive_registry import load_archive_registry
 from processors.content_policy import MIN_BODY_CHARS
+from processors.google_news import search_google_news
 from processors.portal_catalog import resolve_topic_portals
 from processors.record_writer import build_topic_record
 from processors.topic_config import load_topic_config
 
 
 WIB = timezone(timedelta(hours=7))
-BRAVE_SEARCH = "https://api.search.brave.com/res/v1/web/search"
-ARCHIVES = {
-    "detik.com": (
-        "https://news.detik.com/indeks?date={day:%m/%d/%Y}&page={page}",
-        re.compile(r"/d-\d+/"),
-    ),
-    "liputan6.com": (
-        "https://www.liputan6.com/indeks/{day:%Y/%m/%d}?page={page}",
-        re.compile(r"/read/\d+/"),
-    ),
+BROWSER_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+    "Accept-Language": "id-ID,id;q=0.9,en;q=0.8",
 }
 PUBLISHED_META = {
     "article:published_time", "datepublished", "dtk:publishdate",
@@ -51,12 +44,15 @@ def allowed_url(url, domains):
     )
 
 
-def fetch_page(url, domains):
+def fetch_page(url, domains, data=None):
     """Check redirect targets before sending requests to them."""
     for _ in range(5):
         if not allowed_url(url, domains):
             raise ValueError("URL outside selected portals")
-        response = requests.get(url, timeout=(5, 12), allow_redirects=False)
+        if data is None:
+            response = requests.get(url, timeout=(5, 12), allow_redirects=False, headers=BROWSER_HEADERS)
+        else:
+            response = requests.post(url, data=data, timeout=(5, 12), allow_redirects=False, headers=BROWSER_HEADERS)
         if not response.is_redirect:
             response.raise_for_status()
             return response
@@ -64,61 +60,54 @@ def fetch_page(url, domains):
     raise ValueError("Too many redirects")
 
 
-def archive_jobs(domains, start, end, pages):
+def archive_jobs(domains, start, end, registry, pages=None):
     for offset in range((end - start).days + 1):
         day = start + timedelta(days=offset)
         for domain in domains:
-            if domain in ARCHIVES:
-                template, article_path = ARCHIVES[domain]
-                for page in range(1, pages + 1):
-                    yield domain, template.format(day=day, page=page), article_path
+            spec = registry.get(domain)
+            if spec is None:
+                continue
+            cap = spec.max_pages if not pages else min(pages, spec.max_pages)
+            yield domain, day, spec, cap
 
 
 def archive_links(job, keywords):
-    domain, index_url, article_path = job
-    try:
-        response = fetch_page(index_url, (domain,))
-    except (requests.RequestException, ValueError):
-        return None
-    soup = BeautifulSoup(response.content, "html.parser")
-    matches = {}
-    for link in soup.select("h2 a[href], h3 a[href], h4 a[href], a:has(h2), a:has(h3)"):
-        url = urljoin(response.url, link.get("href", ""))
-        title = link.get_text(" ", strip=True)
-        if allowed_url(url, (domain,)) and article_path.search(urlsplit(url).path) and keywords.search(title):
-            matches[url] = index_url
-    return matches
+    """Collects matching article links for one portal-day, paginating until empty."""
+    domain, day, spec, cap = job
+    collected = {}
+    pages_fetched = 0
+    for page in range(1, cap + 1):
+        index_url = spec.page_url(day, page)
+        try:
+            response = fetch_page(index_url, (domain,), spec.form_data(day, page))
+        except (requests.RequestException, ValueError):
+            if page == 1:
+                return None, pages_fetched
+            break
+        pages_fetched += 1
+        soup = BeautifulSoup(response.content, "html.parser")
+        new_links = {}
+        for link in soup.select("h2 a[href], h3 a[href], h4 a[href], a:has(h2), a:has(h3), a.desc-text[href]"):
+            url = urljoin(response.url, link.get("href", ""))
+            title = link.get_text(" ", strip=True)
+            if (
+                url not in collected
+                and allowed_url(url, (domain,))
+                and spec.article_regex.search(urlsplit(url).path)
+                and keywords.search(title)
+            ):
+                new_links[url] = index_url
+        if not new_links:
+            break
+        collected.update(new_links)
+    return collected, pages_fetched
 
 
-def monthly_windows(start, end):
-    while start <= end:
-        last = min(end, start.replace(day=monthrange(start.year, start.month)[1]))
-        yield start, last
-        start = last + timedelta(days=1)
-
-
-def search_links(domains, queries, start, end, pages, token):
-    for first, last in monthly_windows(start, end):
-        for domain in domains:
-            for term in queries:
-                query = f"site:{domain} {term}"
-                for offset in range(pages):
-                    response = requests.get(
-                        BRAVE_SEARCH,
-                        headers={"X-Subscription-Token": token},
-                        params={"q": query, "freshness": f"{first}to{last}",
-                                "count": 20, "offset": offset, "result_filter": "web"},
-                        timeout=20,
-                    )
-                    response.raise_for_status()
-                    payload = response.json()
-                    provenance = f"{query} [{first} to {last}]"
-                    for result in payload.get("web", {}).get("results", []):
-                        url = result.get("url", "")
-                        if allowed_url(url, (domain,)):
-                            yield url, provenance
-                    if not payload.get("query", {}).get("more_results_available"):
-                        break
+def search_links(domains, queries, start, end):
+    """Yields (url, provenance) from Google News RSS for each domain and query."""
+    results = search_google_news(domains, queries, start.isoformat(), end.isoformat())
+    for item in results:
+        yield item["url"], item["provenance"]
 
 
 def article_metadata(soup):
@@ -193,7 +182,7 @@ def extract_candidate(item, domains, keywords, start, end, topic):
 
 def run_backfill(args):
     start, end = args.start_date, args.end_date
-    if start > end or min(args.archive_pages, args.workers) < 1 or not 1 <= args.search_pages <= 10:
+    if start > end or args.workers < 1 or (args.archive_pages is not None and args.archive_pages < 1):
         raise ValueError("Invalid date range, page count or worker count")
     config = load_topic_config(args.topic)
     domains = sorted(set(args.portal or (p.domain for p in resolve_topic_portals(config))))
@@ -206,12 +195,10 @@ def run_backfill(args):
     keywords = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, terms)) + r")(?!\w)", re.I)
     archive_terms = terms + [term.strip() for term in args.archive_query if term.strip()]
     headline_match = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, archive_terms)) + r")(?!\w)", re.I)
-    archive = [] if args.no_archive else list(archive_jobs(domains, start, end, args.archive_pages))
+    registry = load_archive_registry()
+    archive = [] if args.no_archive else list(archive_jobs(domains, start, end, registry, pages=args.archive_pages))
     if not (archive or args.query or args.search_results):
         raise ValueError("Select a supported archive portal, --query, or --search-results")
-    token = os.environ.get("BRAVE_SEARCH_API_KEY")
-    if args.query and not token:
-        raise ValueError("--query requires BRAVE_SEARCH_API_KEY. Use --search-results to import a JSONL instead.")
     topic = config.topic.id
     default = config.get_output_path()
     output = Path(args.output) if args.output else default.with_name(f"{default.stem}-{start}_to_{end}.jsonl")
@@ -230,13 +217,15 @@ def run_backfill(args):
                     for origin in hit["queries"]:
                         add(hit["url"], origin)
     if args.query:
-        for url, origin in search_links(domains, args.query, start, end, args.search_pages, token):
+        for url, origin in search_links(domains, args.query, start, end):
             add(url, origin)
     failures = 0
+    pages_fetched = 0
     counts = Counter()
     records = {}
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        for links in pool.map(lambda job: archive_links(job, headline_match), archive):
+        for links, pages in pool.map(lambda job: archive_links(job, headline_match), archive):
+            pages_fetched += pages
             if links is None:
                 failures += 1
                 continue
@@ -277,4 +266,5 @@ def run_backfill(args):
                 print(json.dumps(row, ensure_ascii=False), file=target)
         staged.replace(output)
     return {"output": str(output), "articles": len(content_index), "candidates": len(candidates),
-            "archive_pages": len(archive), "archive_failures": failures, "article_status": dict(counts)}
+            "archive_jobs": len(archive), "archive_pages": pages_fetched,
+            "archive_failures": failures, "article_status": dict(counts)}

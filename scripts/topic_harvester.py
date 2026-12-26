@@ -31,7 +31,13 @@ from processors.cli_support import configure_proxy
 from processors.fetch_pipeline import fetch_article
 from processors.record_writer import MIN_QUALITY_CHARS, build_topic_record
 from processors.topic_config import TopicConfig, load_topic_config
-from processors.discovery import derive_tag_slugs, discover_tag_pages, fetch_wordpress_rest_search
+from processors.archive_registry import load_archive_registry
+from processors.discovery import (
+    derive_tag_slugs,
+    discover_archive_pages,
+    discover_tag_pages,
+    fetch_wordpress_rest_search,
+)
 from processors.portal_catalog import probe_wp_rest, resolve_topic_portals, wp_api_base_for
 from processors.portal_pacing import SLOW_PORTAL_DOMAINS
 from processors.worker_loop import run_async_worker
@@ -159,7 +165,7 @@ def discover_topic_articles(
     max_urls = min(limit_per_portal, cfg.discovery.max_urls_per_portal)
     enabled_sources = set(cfg.discovery.sources)
     tag_slugs = derive_tag_slugs(keywords, cfg.discovery.tag_slugs, topic_name=cfg.topic.name)
-
+    archive_registry = load_archive_registry() if "archive" in enabled_sources else {}
     total_discovered = 0
 
     for p in resolved_portals:
@@ -225,6 +231,22 @@ def discover_topic_articles(
             except Exception as e:
                 logger.warning(f"[-] Tag pages failed for {p.domain}: {e}")
 
+        if "archive" in enabled_sources:
+            spec = archive_registry.get(p.domain)
+            if spec is not None:
+                try:
+                    archive_items = discover_archive_pages(
+                        domain=p.domain,
+                        spec=spec,
+                        start_date=start_date_str,
+                        end_date=end_date_str,
+                        keywords=keywords,
+                        max_urls=max_urls,
+                    )
+                    add(archive_items, "archive")
+                except Exception as e:
+                    logger.warning(f"[-] Archive pages failed for {p.domain}: {e}")
+
         portal_items = list(by_url.values())
         if portal_items:
             queued = frontier.add_candidates(portal_items, portal=portal_id)
@@ -280,6 +302,7 @@ async def _async_crawl_worker_loop(
             discovery_source=item.get("discovery_source", ""),
             window_start=window_start,
             window_end=window_end,
+            archive_date=item.get("archive_date", ""),
         ))
 
     try:

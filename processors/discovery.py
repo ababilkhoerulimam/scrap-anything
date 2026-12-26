@@ -10,13 +10,14 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import date
+from datetime import date, timedelta
 from typing import Dict, List, Optional, Sequence, Tuple
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
 from channels.portal_news import normalize_portal_url
+from processors.archive_registry import ArchiveSpec, article_date
 from processors.cleaner import normalize_timestamp
 from processors.http_client import default_http_client
 from processors.url_filters import is_listing_url
@@ -310,4 +311,97 @@ def discover_tag_pages(
                 break
             if not links and page >= 3:
                 break
+    return collected
+
+
+_ARCHIVE_SELECTOR = "h2 a[href], h3 a[href], h4 a[href], a:has(h2), a:has(h3), a.desc-text[href]"
+
+
+def _fetch_index_html(
+    url: str,
+    form_data: Optional[Dict[str, str]] = None,
+    timeout: float = 12.0,
+) -> Optional[str]:
+    headers = None
+    data = None
+    if form_data is not None:
+        data = urlencode(form_data).encode("utf-8")
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+    try:
+        status, body, _ = default_http_client.fetch(
+            url, data=data, headers=headers, timeout=timeout, use_jitter=False
+        )
+    except Exception:
+        return None
+    if status != 200 or not body:
+        return None
+    return body.decode("utf-8", "replace")
+
+
+def discover_archive_pages(
+    domain: str,
+    spec: ArchiveSpec,
+    start_date: str,
+    end_date: str,
+    keywords: Sequence[str],
+    max_pages: Optional[int] = None,
+    max_urls: int = 5000,
+) -> List[Dict[str, str]]:
+    """Walks dated archive index pages inside the window and returns candidates.
+
+    Each portal-day paginates until a page adds no new matching links or the
+    spec.max_pages ceiling is reached. The candidate date comes from the article
+    URL when the portal encodes it there, otherwise from the index day.
+    """
+    dom = (domain or "").strip().lower().removeprefix("www.")
+    keyword_re = keyword_pattern(keywords)
+    if not keyword_re:
+        return []
+    start = date.fromisoformat(start_date[:10])
+    end = date.fromisoformat(end_date[:10])
+    cap = spec.max_pages if max_pages is None else max(1, min(int(max_pages), spec.max_pages))
+    collected: List[Dict[str, str]] = []
+    seen = set()
+    day = start
+    while day <= end:
+        if max_urls > 0 and len(collected) >= max_urls:
+            return collected
+        for page in range(1, cap + 1):
+            page_url = spec.page_url(day, page)
+            html = _fetch_index_html(page_url, spec.form_data(day, page))
+            if html is None:
+                break
+            soup = BeautifulSoup(html, "html.parser")
+            new_links: List[Tuple[str, str]] = []
+            for anchor in soup.select(_ARCHIVE_SELECTOR):
+                href = (anchor.get("href") or "").strip()
+                title = anchor.get_text(" ", strip=True)
+                if not href or len(title) < 18:
+                    continue
+                url = urljoin(page_url, href).split("#")[0]
+                if not _allowed_host(url, dom):
+                    continue
+                path = urlsplit(url).path
+                if not spec.article_regex.search(path):
+                    continue
+                if not keyword_re.search(f"{title} {path}"):
+                    continue
+                if url not in seen:
+                    new_links.append((url, title))
+            if not new_links:
+                break
+            for url, title in new_links:
+                if url in seen:
+                    continue
+                seen.add(url)
+                published = article_date(url, spec) or day
+                collected.append({
+                    "url": normalize_portal_url(url),
+                    "title": title,
+                    "published_date": published.isoformat(),
+                    "archive_date": day.isoformat(),
+                })
+                if max_urls > 0 and len(collected) >= max_urls:
+                    return collected
+        day += timedelta(days=1)
     return collected

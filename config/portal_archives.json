@@ -1,0 +1,40 @@
+{
+  "detik.com": {
+    "template_url": "https://news.detik.com/indeks?date={day:%m/%d/%Y}&page={page}",
+    "article_regex": "/d-\\d+/",
+    "max_pages": 10,
+    "date_in_url": false
+  },
+  "liputan6.com": {
+    "template_url": "https://www.liputan6.com/indeks/{day:%Y/%m/%d}?page={page}",
+    "article_regex": "/read/\\d+/",
+    "max_pages": 10,
+    "date_in_url": false
+  },
+  "kompas.com": {
+    "template_url": "https://indeks.kompas.com/?site=all&date={day:%Y-%m-%d}&page={page}",
+    "article_regex": "/read/\\d{4}/\\d{2}/\\d{2}/\\d+/",
+    "max_pages": 10,
+    "date_in_url": true
+  },
+  "cnnindonesia.com": {
+    "template_url": "https://www.cnnindonesia.com/indeks?date={day:%Y/%m/%d}&page={page}",
+    "article_regex": "/\\d{14}-\\d+-\\d+/",
+    "max_pages": 10,
+    "date_in_url": true
+  },
+  "okezone.com": {
+    "template_url": "https://news.okezone.com/indeks/{day:%Y/%m/%d}/{page}",
+    "article_regex": "/read/\\d{4}/\\d{2}/\\d{2}/\\d+/\\d+/",
+    "max_pages": 10,
+    "date_in_url": true
+  },
+  "republika.co.id": {
+    "template_url": "https://www.republika.co.id/indeks",
+    "article_regex": "/berita\\d*/[a-z0-9]+/",
+    "max_pages": 1,
+    "date_in_url": false,
+    "method": "POST",
+    "form_template": "tanggal={day:%Y-%m-%d}"
+  }
+}

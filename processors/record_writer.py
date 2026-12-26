@@ -146,6 +146,7 @@ def build_topic_record(
     discovery_source: str = "",
     window_start: str = "",
     window_end: str = "",
+    archive_date: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Topic harvester entry point kept as a thin wrapper over build_record."""
     return build_record(
@@ -155,6 +156,7 @@ def build_topic_record(
         topic_id=topic_id,
         portal=portal,
         publish_date=publish_date,
+        archive_date=archive_date,
         backend=backend,
         quality=quality,
         content_chars=content_chars,
