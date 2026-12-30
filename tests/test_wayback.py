@@ -76,6 +76,22 @@ class WaybackTests(TestCase):
         self.assertEqual(items, [])
         self.assertEqual(dict(counts), {})
 
+    def test_run_wayback_discovery_uses_registry_wayback_regex(self):
+        body = _rows(
+            ("20070115120000", "https://www.tvonenews.com/sport/oneprix/486274-lewis-hamilton-sebut-chemistry"),
+            ("20070115120000", "https://www.tvonenews.com/sport/oneprix"),
+        )
+        with TemporaryDirectory() as directory:
+            out = Path(directory) / "wayback.jsonl"
+            args = SimpleNamespace(
+                portal=["tvonenews.com"], start_date=date(2007, 1, 1), end_date=date(2007, 12, 31),
+                regex=None, limit=100, delay=0, out=out,
+            )
+            with patch.object(wayback, "default_http_client") as client:
+                client.fetch.return_value = (200, body, {})
+                res = wayback.run_wayback_discovery(args)
+        self.assertEqual(res["candidates"], 1)
+
     def test_run_wayback_discovery_writes_candidate_jsonl(self):
         body = _rows(("20070615120000", "https://www.detik.com/berita/d-123/x"))
         with TemporaryDirectory() as directory:

@@ -62,7 +62,7 @@ def archive_jobs(domains, start, end, registry, pages=None):
         day = start + timedelta(days=offset)
         for domain in domains:
             spec = registry.get(domain)
-            if spec is None:
+            if spec is None or not spec.template_url:
                 continue
             if spec.earliest_year and day.year < spec.earliest_year:
                 continue

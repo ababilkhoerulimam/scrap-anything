@@ -33,6 +33,12 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(republika.method, "POST")
         self.assertEqual(republika.form_data(date(2026, 12, 20), 1), {"tanggal": "2026-12-20"})
         self.assertIsNone(registry["kompas.com"].form_data(date(2026, 12, 20), 1))
+        tvone = registry["tvonenews.com"]
+        self.assertEqual(tvone.discovery_mode, "wayback")
+        self.assertEqual(tvone.template_url, "")
+        self.assertTrue(tvone.article_regex.search("/sport/oneprix/486274-lewis-hamilton-sebut-chemistry"))
+        self.assertFalse(tvone.article_regex.search("/sport/oneprix"))
+        self.assertEqual(registry["detik.com"].discovery_mode, "index")
 
     def test_bad_entries_are_skipped(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -45,6 +51,8 @@ class RegistryTests(unittest.TestCase):
                 },
                 "badregex.example.com": {"template_url": "https://bad.example.com/x", "article_regex": "("},
                 "nopost.example.com": {"template_url": "https://n.example.com/x", "article_regex": "/x/", "method": "POST"},
+                "badmode.example.com": {"discovery_mode": "carrier-pigeon", "article_regex": "/x/"},
+                "waybacknoregex.example.com": {"discovery_mode": "wayback"},
                 "notdict": "ignored",
             }), encoding="utf-8")
             registry = load_archive_registry(path)
@@ -151,6 +159,13 @@ class ArchivePaginationTests(unittest.TestCase):
         ))
         self.assertEqual([job[1] for job in jobs], [date(2008, 1, 1), date(2008, 1, 2)])
 
+    def test_archive_jobs_skip_wayback_only_specs(self):
+        spec = self._spec(template_url="", discovery_mode="wayback")
+        jobs = list(topic_backfill.archive_jobs(
+            ("example.com",), date(2026, 12, 20), date(2026, 12, 21), {"example.com": spec},
+        ))
+        self.assertEqual(jobs, [])
+
     def test_post_archive_job_passes_form_data(self):
         spec = self._spec(
             method="POST",
@@ -226,6 +241,19 @@ class ArchiveDiscoveryTests(unittest.TestCase):
         self.assertEqual(items, [])
         self.assertEqual(len(calls), 2)
         self.assertTrue(all("date=2008-" in url for url in calls))
+
+    def test_discover_archive_pages_skips_wayback_only_specs(self):
+        spec = ArchiveSpec(
+            domain="tvonenews.com", template_url="",
+            article_regex=re.compile(r"/\d{6,}-[a-z0-9-]+/?$"), discovery_mode="wayback",
+        )
+        with patch.object(discovery, "_fetch_index_html", side_effect=AssertionError("no index fetch")):
+            items = discovery.discover_archive_pages(
+                domain="tvonenews.com", spec=spec,
+                start_date="2007-01-01", end_date="2007-01-02",
+                keywords=["amran"],
+            )
+        self.assertEqual(items, [])
 
     def test_harvester_archive_source_adds_candidates(self):
         cfg = TopicConfig.model_validate({

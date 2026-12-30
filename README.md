@@ -171,9 +171,10 @@ python cli.py topic backfill --topic prabowo --start-date 2007-01-01 --end-date 
 ```
 
 `archive wayback` uses the portal's `article_regex` from
-`config/portal_archives.json`; pass `--regex` for portals not in the registry.
-It sends one CDX request per portal with `--limit` rows (default 2000) and
-waits `--delay` seconds between portals.
+`config/portal_archives.json`; entries with `discovery_mode: "wayback"` carry
+only `article_regex` and are skipped by the dated-index path. Pass `--regex`
+for portals not in the registry. It sends one CDX request per portal with
+`--limit` rows (default 2000) and waits `--delay` seconds between portals.
 
 ### Social Media Harvesting
 

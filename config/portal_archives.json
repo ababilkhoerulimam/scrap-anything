@@ -41,5 +41,25 @@
     "date_in_url": false,
     "method": "POST",
     "form_template": "tanggal={day:%Y-%m-%d}"
+  },
+  "tvonenews.com": {
+    "discovery_mode": "wayback",
+    "article_regex": "/\\d{6,}-[a-z0-9-]+/?$"
+  },
+  "tribunnews.com": {
+    "discovery_mode": "wayback",
+    "article_regex": "/\\d{4}/\\d{2}/\\d{2}/[a-z0-9-]+/?$"
+  },
+  "jawapos.com": {
+    "discovery_mode": "wayback",
+    "article_regex": "/[a-z0-9-]+/\\d{8,}/[a-z0-9-]+/?$"
+  },
+  "suara.com": {
+    "discovery_mode": "wayback",
+    "article_regex": "/\\d{4}/\\d{2}/\\d{2}/\\d+/[a-z0-9-]+/?$"
+  },
+  "sindonews.com": {
+    "discovery_mode": "wayback",
+    "article_regex": "/read/\\d+/\\d+/[a-z0-9-]+/?$"
   }
 }

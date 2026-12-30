@@ -202,7 +202,7 @@ class Probe:
 
     def check_index(self, domain: str, registry: Dict[str, Any]) -> Dict[str, Any]:
         spec = registry.get(domain)
-        if not spec:
+        if not spec or not spec.get("template_url"):
             return {"has_template": False, "works": False, "oldest_year": None}
         sample = spec["template_url"].format(day=date(2024, 1, 15), page=1)
         if not self.allowed(domain, sample):

@@ -6,6 +6,8 @@ separates articles from navigation, and the pagination cap. Both the backfill
 CLI and topic discovery read this registry instead of hardcoding portals.
 
 Entry fields:
+  discovery_mode "index" (default; needs template_url) or "wayback" (needs
+                 only article_regex; candidates come from the Wayback CDX CLI)
   template_url   page template; {day:%Y-%m-%d} and {page} are filled per request
   article_regex  regex matched against the article URL path
   max_pages      pagination ceiling per day (stops earlier on an empty page)
@@ -46,6 +48,7 @@ class ArchiveSpec:
     method: str = "GET"
     form_template: str = ""
     earliest_year: Optional[int] = None
+    discovery_mode: str = "index"
 
     def page_url(self, day: date, page: int) -> str:
         return self.template_url.format(day=day, page=page)
@@ -87,13 +90,17 @@ def load_archive_registry(path: Optional[Path] = None) -> Dict[str, ArchiveSpec]
     for domain, entry in raw.items():
         if not isinstance(entry, dict):
             continue
+        discovery_mode = str(entry.get("discovery_mode", "index")).strip().lower()
+        if discovery_mode not in {"index", "wayback"}:
+            logger.warning("archive registry entry skipped domain=%s err=discovery_mode", domain)
+            continue
         try:
-            template_url = str(entry["template_url"]).strip()
+            template_url = str(entry.get("template_url", "")).strip()
             article_regex = re.compile(str(entry["article_regex"]), re.I)
         except (KeyError, re.error) as exc:
             logger.warning("archive registry entry skipped domain=%s err=%s", domain, exc)
             continue
-        if not template_url or "://" not in template_url:
+        if discovery_mode == "index" and (not template_url or "://" not in template_url):
             logger.warning("archive registry entry skipped domain=%s err=template_url", domain)
             continue
         method = str(entry.get("method", "GET")).upper()
@@ -120,5 +127,6 @@ def load_archive_registry(path: Optional[Path] = None) -> Dict[str, ArchiveSpec]
             method=method,
             form_template=form_template,
             earliest_year=earliest_year,
+            discovery_mode=discovery_mode,
         )
     return specs

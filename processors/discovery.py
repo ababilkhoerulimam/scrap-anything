@@ -355,7 +355,7 @@ def discover_archive_pages(
     """
     dom = (domain or "").strip().lower().removeprefix("www.")
     keyword_re = keyword_pattern(keywords)
-    if not keyword_re:
+    if not keyword_re or not spec.template_url:
         return []
     start = date.fromisoformat(start_date[:10])
     end = date.fromisoformat(end_date[:10])
