@@ -176,6 +176,13 @@ only `article_regex` and are skipped by the dated-index path. Pass `--regex`
 for portals not in the registry. It sends one CDX request per portal with
 `--limit` rows (default 2000) and waits `--delay` seconds between portals.
 
+When the CDX wildcard endpoint is slow or returns 503, look up captures for a
+known URL list instead (one URL per line; earliest capture in the range wins):
+
+```bash
+python cli.py archive wayback --urls-file data/raw/kompas_candidates.txt --start-date 2007-01-01 --end-date 2007-12-31 --out data/raw/wayback_kompas_2007.jsonl
+```
+
 ### Social Media Harvesting
 
 Mine public discussions across YouTube and Twitter:

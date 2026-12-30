@@ -92,6 +92,79 @@ class WaybackTests(TestCase):
                 res = wayback.run_wayback_discovery(args)
         self.assertEqual(res["candidates"], 1)
 
+    def test_cdx_url_exact_omits_wildcard(self):
+        url = wayback.cdx_url_exact("http://www.kompas.com/read/2007/01/15/1/x", date(2007, 1, 1), date(2007, 12, 31), 5)
+        self.assertIn("url=http%3A%2F%2Fwww.kompas.com%2Fread%2F2007%2F01%2F15%2F1%2Fx", url)
+        self.assertNotIn("matchType", url)
+        self.assertIn("from=20070101", url)
+        self.assertIn("limit=5", url)
+
+    def test_discover_wayback_exact_picks_earliest_capture(self):
+        body = _rows(
+            ("20070620120000", "http://www.kompas.com/read/2007/01/15/1/x"),
+            ("20070115120000", "http://www.kompas.com/read/2007/01/15/1/x"),
+        )
+        seen = []
+
+        def fake_fetch(url):
+            seen.append(url)
+            return 200, body, {}
+
+        items, misses = wayback.discover_wayback_exact(
+            ["http://www.kompas.com/read/2007/01/15/1/x", "http://www.kompas.com/read/2007/01/15/1/x", ""],
+            date(2007, 1, 1), date(2007, 12, 31), delay=0, fetcher=fake_fetch,
+        )
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(misses, 0)
+        self.assertEqual(items, [{
+            "url": "http://www.kompas.com/read/2007/01/15/1/x",
+            "queries": ["wayback:20070115"],
+        }])
+
+    def test_discover_wayback_exact_counts_misses_and_survives_errors(self):
+        bodies = [b"[]", b"", json.dumps([["20070115120000", "http://x/read/1"]]).encode()]
+        calls = []
+
+        def fake_fetch(url):
+            calls.append(url)
+            body = bodies[len(calls) - 1]
+            return (503 if len(calls) == 2 else 200), body, {}
+
+        items, misses = wayback.discover_wayback_exact(
+            ["http://x/read/1", "http://x/read/2", "http://x/read/3"],
+            date(2007, 1, 1), date(2007, 12, 31), delay=0, fetcher=fake_fetch,
+        )
+        self.assertEqual(misses, 1)
+        self.assertEqual([i["url"] for i in items], ["http://x/read/3"])
+
+    def test_run_wayback_discovery_urls_file_mode(self):
+        body = _rows(("20070615120000", "https://www.detik.com/berita/d-123/x"))
+        with TemporaryDirectory() as directory:
+            urls = Path(directory) / "urls.txt"
+            urls.write_text("# candidates\nhttps://www.detik.com/berita/d-123/x\n", encoding="utf-8")
+            out = Path(directory) / "wayback.jsonl"
+            args = SimpleNamespace(
+                portal=None, urls_file=urls, start_date=date(2007, 1, 1),
+                end_date=date(2007, 12, 31), regex=None, limit=100, delay=0, out=out,
+            )
+            with patch.object(wayback, "default_http_client") as client:
+                client.fetch.return_value = (200, body, {})
+                res = wayback.run_wayback_discovery(args)
+            lines = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(res["mode"], "exact")
+        self.assertEqual(res["candidates"], 1)
+        self.assertEqual(lines, [{"url": "https://www.detik.com/berita/d-123/x", "queries": ["wayback:20070615"]}])
+
+    def test_run_wayback_discovery_requires_portal_or_urls_file(self):
+        with TemporaryDirectory() as directory:
+            args = SimpleNamespace(
+                portal=None, urls_file=None, start_date=date(2007, 1, 1),
+                end_date=date(2007, 12, 31), regex=None, limit=100, delay=0,
+                out=Path(directory) / "wayback.jsonl",
+            )
+            with self.assertRaises(ValueError):
+                wayback.run_wayback_discovery(args)
+
     def test_run_wayback_discovery_writes_candidate_jsonl(self):
         body = _rows(("20070615120000", "https://www.detik.com/berita/d-123/x"))
         with TemporaryDirectory() as directory:

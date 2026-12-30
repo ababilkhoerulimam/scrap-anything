@@ -50,6 +50,21 @@ def cdx_url(domain: str, start_date, end_date, limit: int) -> str:
     return f"{CDX_ENDPOINT}?{urlencode(params)}"
 
 
+def cdx_url_exact(url: str, start_date, end_date, limit: int) -> str:
+    """Exact-URL CDX query; cheaper than wildcard and survives CDX slowdowns."""
+    params = [
+        ("url", url),
+        ("from", _yyyymmdd(start_date)),
+        ("to", _yyyymmdd(end_date)),
+        ("output", "json"),
+        ("filter", "statuscode:200"),
+        ("filter", "mimetype:text/html"),
+        ("limit", str(limit)),
+        ("fl", "timestamp,original"),
+    ]
+    return f"{CDX_ENDPOINT}?{urlencode(params)}"
+
+
 def parse_cdx(body: bytes) -> List[Dict[str, str]]:
     """Parses CDX JSON rows, skipping the optional header and short rows."""
     try:
@@ -118,6 +133,54 @@ def discover_wayback(
     return items, by_portal
 
 
+def discover_wayback_exact(
+    urls: Sequence[str],
+    start_date,
+    end_date,
+    limit: int = 10,
+    delay: float = DEFAULT_DELAY,
+    timeout: float = 30.0,
+    fetcher: Optional[Callable[[str], Tuple[int, bytes, Any]]] = None,
+) -> Tuple[List[Dict[str, Any]], int]:
+    """Looks up captures per exact URL.
+
+    Temporary fallback while wildcard CDX queries (matchType=domain/prefix) are
+    timing out with 503: exact-URL queries stay cheap and return the earliest
+    capture timestamp in the range. Returns (candidate rows, URLs with no capture).
+    """
+    fetch = fetcher or (lambda url: default_http_client.fetch(url, timeout=timeout, use_jitter=False))
+    items: List[Dict[str, Any]] = []
+    seen = set()
+    misses = 0
+    requests = 0
+    for raw in urls:
+        url = raw.strip()
+        if not url or url.startswith("#"):
+            continue
+        key = url_key(url)
+        if key in seen:
+            continue
+        seen.add(key)
+        if requests and delay > 0:
+            time.sleep(delay)
+        requests += 1
+        try:
+            status, body, _ = fetch(cdx_url_exact(url, start_date, end_date, limit))
+        except Exception as exc:
+            logger.warning("cdx fetch failed url=%s err=%s", url, exc)
+            continue
+        if status != 200 or not body:
+            logger.warning("cdx rejected url=%s status=%s", url, status)
+            continue
+        rows = parse_cdx(body)
+        if not rows:
+            misses += 1
+            continue
+        ts = min(row["timestamp"] for row in rows)
+        items.append({"url": url, "queries": [f"wayback:{ts[:8]}"]})
+    return items, misses
+
+
 def write_candidates(path, items: Sequence[Dict[str, Any]]) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -131,6 +194,19 @@ def run_wayback_discovery(args) -> Dict[str, Any]:
     start, end = args.start_date, args.end_date
     if start > end or args.limit < 1 or args.delay < 0:
         raise ValueError("Invalid date range, limit or delay")
+    urls_file = getattr(args, "urls_file", None)
+    if urls_file:
+        lines = Path(urls_file).read_text(encoding="utf-8").splitlines()
+        urls = [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
+        if not urls:
+            raise ValueError("urls file is empty")
+        items, misses = discover_wayback_exact(
+            urls, start, end, limit=args.limit, delay=args.delay,
+        )
+        out = write_candidates(args.out, items)
+        return {"out": str(out), "candidates": len(items), "mode": "exact", "misses": misses}
+    if not getattr(args, "portal", None):
+        raise ValueError("Provide --portal domains or --urls-file")
     domains = tuple(sorted({d.lower().strip().removeprefix("www.") for d in args.portal}))
     if not domains or any(not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", d) for d in domains):
         raise ValueError("Provide valid portal domains")
@@ -144,4 +220,4 @@ def run_wayback_discovery(args) -> Dict[str, Any]:
         domains, start, end, patterns, limit=args.limit, delay=args.delay,
     )
     out = write_candidates(args.out, items)
-    return {"out": str(out), "candidates": len(items), "by_portal": dict(by_portal)}
+    return {"out": str(out), "candidates": len(items), "by_portal": dict(by_portal), "mode": "domain"}
