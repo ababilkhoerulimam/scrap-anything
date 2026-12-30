@@ -145,8 +145,35 @@ URLs and identical bodies. A rerun merges records into the same output. When
 discovery has no date, the fetch step reads page metadata (meta tags and
 JSON-LD) and each record carries `date_status` (`ok`, `outside_window`, or
 `missing`). Every run writes `<dataset>.report.json` beside the dataset with
-`by_month`, `by_domain`, `quality`, `date_status`, `content_dupes`,
-`date_range`, and `content_chars`.
+`by_month`, `by_domain`, `quality`, `date_status`, `date_accuracy`,
+`fetch_success_rate`, `archive_coverage`, `archive_days_skipped`,
+`content_dupes`, `date_range`, and `content_chars`.
+
+Each registry entry may set `earliest_year`, the oldest year its dated index
+still lists. Days before that year are skipped instead of fetched and counted
+in `archive_days_skipped`.
+
+### Archive coverage audit and Wayback candidates
+
+Audit which portals still serve dated indexes and how far back they reach:
+
+```bash
+python scripts/probe_archive_audit.py --tier 1 --out data/reports/archive_audit_t1.json
+```
+
+For portals whose dated index no longer reaches the target years, discover
+archived article URLs through the Wayback Machine CDX API and feed the
+candidate JSONL into the backfill:
+
+```bash
+python cli.py archive wayback --portal kompas.com --start-date 2007-01-01 --end-date 2007-12-31 --out data/raw/wayback_kompas_2007.jsonl
+python cli.py topic backfill --topic prabowo --start-date 2007-01-01 --end-date 2007-12-31 --no-archive --search-results data/raw/wayback_kompas_2007.jsonl
+```
+
+`archive wayback` uses the portal's `article_regex` from
+`config/portal_archives.json`; pass `--regex` for portals not in the registry.
+It sends one CDX request per portal with `--limit` rows (default 2000) and
+waits `--delay` seconds between portals.
 
 ### Social Media Harvesting
 
