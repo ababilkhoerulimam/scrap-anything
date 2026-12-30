@@ -95,3 +95,18 @@ class TopicBackfillTests(TestCase):
             row = json.loads(args.output.read_text(encoding="utf-8"))
             self.assertEqual(row["url"], article_url)
             self.assertEqual(row["discovery_queries"], [provenance])
+
+    def test_archive_days_before_earliest_year_are_skipped_and_reported(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            empty = root / "hits.jsonl"
+            empty.write_text("", encoding="utf-8")
+            args = self._args(
+                root, start_date=date(2000, 1, 1), end_date=date(2000, 1, 2),
+                search_results=empty, output=root / "out.jsonl",
+            )
+            report = topic_backfill.run_backfill(args)
+            self.assertEqual(report["archive_jobs"], 0)
+            self.assertEqual(report["archive_pages"], 0)
+            self.assertEqual(report["archive_days_skipped"], 2)
+            self.assertEqual(report["archive_coverage"], {"detik.com": 2004})

@@ -2,7 +2,7 @@
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import date, timedelta
 import json
 from pathlib import Path
 import re
@@ -63,6 +63,8 @@ def archive_jobs(domains, start, end, registry, pages=None):
         for domain in domains:
             spec = registry.get(domain)
             if spec is None:
+                continue
+            if spec.earliest_year and day.year < spec.earliest_year:
                 continue
             cap = spec.max_pages if not pages else min(pages, spec.max_pages)
             yield domain, day, spec, cap
@@ -150,6 +152,18 @@ def run_backfill(args):
     archive_terms = terms + [term.strip() for term in args.archive_query if term.strip()]
     headline_match = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, archive_terms)) + r")(?!\w)", re.I)
     registry = load_archive_registry()
+    archive_coverage = {}
+    skipped_days = 0
+    for domain in domains:
+        spec = registry.get(domain)
+        if spec is None or not spec.earliest_year:
+            continue
+        archive_coverage[domain] = spec.earliest_year
+        if start.year < spec.earliest_year:
+            cutoff = date(spec.earliest_year, 1, 1)
+            last = min(end, cutoff - timedelta(days=1))
+            if last >= start:
+                skipped_days += (last - start).days + 1
     archive = [] if args.no_archive else list(archive_jobs(domains, start, end, registry, pages=args.archive_pages))
     if not (archive or args.query or args.search_results):
         raise ValueError("Select a supported archive portal, --query, or --search-results")
@@ -222,4 +236,5 @@ def run_backfill(args):
     return {"output": str(output), "articles": len(content_index), "candidates": len(candidates),
             "archive_jobs": len(archive), "archive_pages": pages_fetched,
             "archive_failures": failures, "article_status": dict(counts),
+            "archive_coverage": archive_coverage, "archive_days_skipped": skipped_days,
             "report": str(output.with_suffix(".report.json"))}

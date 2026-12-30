@@ -359,6 +359,8 @@ def discover_archive_pages(
         return []
     start = date.fromisoformat(start_date[:10])
     end = date.fromisoformat(end_date[:10])
+    if spec.earliest_year and start.year < spec.earliest_year:
+        start = date(spec.earliest_year, 1, 1)
     cap = spec.max_pages if max_pages is None else max(1, min(int(max_pages), spec.max_pages))
     collected: List[Dict[str, str]] = []
     seen = set()

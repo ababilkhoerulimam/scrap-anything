@@ -13,6 +13,8 @@ Entry fields:
                  compact YYYYMMDDHHMMSS timestamp)
   method         HTTP method for the index page (GET by default, POST when set)
   form_template  urlencoded form body template for POST indexes
+  earliest_year  oldest year the index still lists articles for; days before
+                 it are skipped instead of fetched
 """
 
 from __future__ import annotations
@@ -30,8 +32,8 @@ logger = logging.getLogger("archive_registry")
 
 ARCHIVES_PATH = Path("config/portal_archives.json")
 
-_DATE_PATH_RE = re.compile(r"/(20\d\d)[/-](\d{2})[/-](\d{2})(?:/|$)")
-_DATE_COMPACT_RE = re.compile(r"/(20\d\d)(\d{2})(\d{2})\d{6}-")
+_DATE_PATH_RE = re.compile(r"/((?:19|20)\d\d)[/-](\d{2})[/-](\d{2})(?:/|$)")
+_DATE_COMPACT_RE = re.compile(r"/((?:19|20)\d\d)(\d{2})(\d{2})\d{6}-")
 
 
 @dataclass(frozen=True)
@@ -43,6 +45,7 @@ class ArchiveSpec:
     date_in_url: bool = False
     method: str = "GET"
     form_template: str = ""
+    earliest_year: Optional[int] = None
 
     def page_url(self, day: date, page: int) -> str:
         return self.template_url.format(day=day, page=page)
@@ -102,6 +105,12 @@ def load_archive_registry(path: Optional[Path] = None) -> Dict[str, ArchiveSpec]
             max_pages = max(1, int(entry.get("max_pages", 1)))
         except (TypeError, ValueError):
             max_pages = 1
+        earliest_year = entry.get("earliest_year")
+        if earliest_year is not None:
+            try:
+                earliest_year = int(earliest_year)
+            except (TypeError, ValueError):
+                earliest_year = None
         specs[domain.strip().lower()] = ArchiveSpec(
             domain=domain.strip().lower(),
             template_url=template_url,
@@ -110,5 +119,6 @@ def load_archive_registry(path: Optional[Path] = None) -> Dict[str, ArchiveSpec]
             date_in_url=bool(entry.get("date_in_url", False)),
             method=method,
             form_template=form_template,
+            earliest_year=earliest_year,
         )
     return specs

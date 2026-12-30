@@ -3,31 +3,36 @@
     "template_url": "https://news.detik.com/indeks?date={day:%m/%d/%Y}&page={page}",
     "article_regex": "/d-\\d+/",
     "max_pages": 10,
-    "date_in_url": false
+    "date_in_url": false,
+    "earliest_year": 2004
   },
   "liputan6.com": {
     "template_url": "https://www.liputan6.com/indeks/{day:%Y/%m/%d}?page={page}",
     "article_regex": "/read/\\d+/",
     "max_pages": 10,
-    "date_in_url": false
+    "date_in_url": false,
+    "earliest_year": 2007
   },
   "kompas.com": {
     "template_url": "https://indeks.kompas.com/?site=all&date={day:%Y-%m-%d}&page={page}",
     "article_regex": "/read/\\d{4}/\\d{2}/\\d{2}/\\d+/",
     "max_pages": 10,
-    "date_in_url": true
+    "date_in_url": true,
+    "earliest_year": 2008
   },
   "cnnindonesia.com": {
     "template_url": "https://www.cnnindonesia.com/indeks?date={day:%Y/%m/%d}&page={page}",
     "article_regex": "/\\d{14}-\\d+-\\d+/",
     "max_pages": 10,
-    "date_in_url": true
+    "date_in_url": true,
+    "earliest_year": 2015
   },
   "okezone.com": {
     "template_url": "https://news.okezone.com/indeks/{day:%Y/%m/%d}/{page}",
     "article_regex": "/read/\\d{4}/\\d{2}/\\d{2}/\\d+/\\d+/",
     "max_pages": 10,
-    "date_in_url": true
+    "date_in_url": true,
+    "earliest_year": 2008
   },
   "republika.co.id": {
     "template_url": "https://www.republika.co.id/indeks",
