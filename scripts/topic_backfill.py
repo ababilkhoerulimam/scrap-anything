@@ -232,7 +232,15 @@ def run_backfill(args):
             for row in content_index.values():
                 print(json.dumps(row, ensure_ascii=False), file=target)
         staged.replace(output)
-    write_report(output, start.isoformat(), end.isoformat())
+    write_report(
+        output, start.isoformat(), end.isoformat(),
+        extra={
+            "archive_coverage": archive_coverage,
+            "archive_days_skipped": skipped_days,
+            "article_status": dict(counts),
+        },
+    )
+    print(f"backfill articles={len(content_index)} | candidates={len(candidates)} | archive_jobs={len(archive)} | skipped_days={skipped_days}")
     return {"output": str(output), "articles": len(content_index), "candidates": len(candidates),
             "archive_jobs": len(archive), "archive_pages": pages_fetched,
             "archive_failures": failures, "article_status": dict(counts),

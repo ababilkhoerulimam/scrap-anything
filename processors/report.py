@@ -4,7 +4,7 @@ from collections import Counter
 import json
 import statistics
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from processors.dedup import content_key
 
@@ -13,7 +13,7 @@ def report_path_for(dataset_path) -> Path:
     return Path(dataset_path).with_suffix(".report.json")
 
 
-def build_report(dataset_path, window_start: str = "", window_end: str = "") -> Dict[str, Any]:
+def build_report(dataset_path, window_start: str = "", window_end: str = "", extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     path = Path(dataset_path)
     articles = 0
     by_month = Counter()
@@ -49,7 +49,9 @@ def build_report(dataset_path, window_start: str = "", window_end: str = "") -> 
                 seen_content.add(digest)
             if published:
                 dates.append(published)
-    return {
+    total_status = sum(date_status.values())
+    date_ok = date_status.get("ok", 0)
+    report = {
         "dataset": str(path),
         "window_wib": [window_start, window_end] if (window_start or window_end) else [],
         "articles": articles,
@@ -57,6 +59,13 @@ def build_report(dataset_path, window_start: str = "", window_end: str = "") -> 
         "by_domain": dict(by_domain.most_common()),
         "quality": dict(quality),
         "date_status": dict(date_status),
+        "date_accuracy": {
+            "ok": date_ok,
+            "missing": date_status.get("missing", 0),
+            "outside_window": date_status.get("outside_window", 0),
+            "total": total_status,
+            "rate": round(date_ok / total_status, 4) if total_status else 0.0,
+        },
         "content_chars": {
             "min": min(chars) if chars else 0,
             "median": int(statistics.median(chars)) if chars else 0,
@@ -66,6 +75,17 @@ def build_report(dataset_path, window_start: str = "", window_end: str = "") -> 
         "date_range": [min(dates) if dates else "", max(dates) if dates else ""],
         "content_dupes": content_dupes,
     }
+    if extra:
+        report.update(extra)
+        status_counts = extra.get("article_status") or {}
+        attempted = sum(status_counts.values())
+        failed = status_counts.get("fetch_failed", 0)
+        report["fetch_success_rate"] = {
+            "attempted": attempted,
+            "fetch_failed": failed,
+            "rate": round((attempted - failed) / attempted, 4) if attempted else 0.0,
+        }
+    return report
 
 
 def write_report(
@@ -73,8 +93,9 @@ def write_report(
     window_start: str = "",
     window_end: str = "",
     report_path=None,
+    extra: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    report = build_report(dataset_path, window_start=window_start, window_end=window_end)
+    report = build_report(dataset_path, window_start=window_start, window_end=window_end, extra=extra)
     target = Path(report_path) if report_path else report_path_for(dataset_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")

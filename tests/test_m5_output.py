@@ -278,6 +278,9 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(report["by_domain"], {"a.com": 2, "b.com": 1})
             self.assertEqual(report["quality"], {"ok": 2, "low": 1})
             self.assertEqual(report["date_status"], {"ok": 1, "outside_window": 1, "missing": 1})
+            self.assertEqual(report["date_accuracy"], {
+                "ok": 1, "missing": 1, "outside_window": 1, "total": 3, "rate": 0.3333,
+            })
             self.assertEqual(report["content_dupes"], 1)
             self.assertEqual(
                 report["date_range"],
@@ -287,6 +290,23 @@ class ReportTests(unittest.TestCase):
             self.assertEqual(report_path_for(dataset).name, "demo.report.json")
             saved = json.loads((base / "demo.report.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["articles"], 3)
+
+    def test_report_extra_adds_fetch_rate_and_coverage(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            dataset = base / "demo.jsonl"
+            dataset.write_text(json.dumps({
+                "url": "https://a.com/1", "content": "x", "publish_date": "2007-01-15T08:00:00+07:00",
+                "portal": "a.com", "quality": "ok", "date_status": "ok",
+            }) + "\n", encoding="utf-8")
+            report = write_report(dataset, "2007-01-01", "2007-12-31", extra={
+                "article_status": {"accepted": 3, "fetch_failed": 1},
+                "archive_coverage": {"detik.com": 2004},
+                "archive_days_skipped": 0,
+            })
+            self.assertEqual(report["fetch_success_rate"], {"attempted": 4, "fetch_failed": 1, "rate": 0.75})
+            self.assertEqual(report["archive_coverage"], {"detik.com": 2004})
+            self.assertEqual(report["date_accuracy"]["rate"], 1.0)
 
     def test_topic_backfill_writes_report(self):
         from scripts import topic_backfill

@@ -66,6 +66,9 @@ class TopicBackfillTests(TestCase):
             self.assertEqual(row["url"], article_url)
             self.assertEqual(row["publish_date"], "2024-10-20T01:00:00+07:00")
             self.assertEqual(set(row["discovery_queries"]), {"demo Prabowo", archive_url})
+            payload = json.loads(args.output.with_suffix(".report.json").read_text(encoding="utf-8"))
+            self.assertEqual(payload["archive_coverage"], {"detik.com": 2004})
+            self.assertEqual(payload["fetch_success_rate"], {"attempted": 2, "fetch_failed": 0, "rate": 1.0})
 
     def test_query_uses_google_news_and_keeps_only_selected_portals(self):
         article_url = "https://news.detik.com/berita/d-123/prabowo-pidato"
