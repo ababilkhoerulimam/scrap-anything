@@ -180,6 +180,18 @@ def main():
     t_social.add_argument("--resume", "-r", action="store_true", help="Resume pending social frontier items")
     t_social.add_argument("--max-runtime", type=int, default=None, help="Wall-clock budget in seconds for this run")
 
+    archive_parser = subparsers.add_parser("archive", help="Archive discovery helpers")
+    archive_subparsers = archive_parser.add_subparsers(dest="archive_action", help="Archive actions")
+
+    a_wayback = archive_subparsers.add_parser("wayback", help="Discover archived article URLs via Wayback CDX")
+    a_wayback.add_argument("--portal", action="append", required=True, help="Portal domain. Repeat to select several.")
+    a_wayback.add_argument("--start-date", required=True, type=date.fromisoformat)
+    a_wayback.add_argument("--end-date", required=True, type=date.fromisoformat)
+    a_wayback.add_argument("--regex", default=None, help="Article URL path regex (default: portal_archives.json)")
+    a_wayback.add_argument("--limit", type=int, default=2000, help="Max CDX rows per portal (default: 2000)")
+    a_wayback.add_argument("--delay", type=float, default=1.0, help="Seconds between portal CDX requests")
+    a_wayback.add_argument("--out", "-o", type=Path, required=True, help="Candidate JSONL for topic backfill --search-results")
+
     args = parser.parse_args()
     warn_legacy(args.command)
 
@@ -452,6 +464,18 @@ def main():
 
         else:
             topic_parser.print_help()
+
+    elif args.command == "archive":
+        from requests import RequestException
+        from processors.wayback import run_wayback_discovery
+
+        if args.archive_action == "wayback":
+            try:
+                print(json.dumps(run_wayback_discovery(args), indent=2))
+            except (ValueError, OSError, RequestException) as exc:
+                parser.exit(1, f"Wayback discovery failed: {exc}\n")
+        else:
+            archive_parser.print_help()
 
     else:
         parser.print_help()
