@@ -1,5 +1,6 @@
 """Discover reusable historical news URLs and verify a sample of their dates."""
 
+from calendar import monthrange
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
@@ -23,6 +24,7 @@ import requests
 from processors.archive_registry import load_archive_registry
 from processors.date_meta import parse_published_date
 from processors.dedup import url_key
+from processors.discovery_sources import discover_for_spec
 from processors.google_news import search_google_news
 from processors.url_filters import is_listing_url
 from processors.wayback import discover_wayback_exact, parse_capture_timestamp, replay_capture, replay_url
@@ -204,6 +206,9 @@ def windows(start, end, period):
     while start <= end:
         if period == "year":
             last = date(start.year, 12, 31)
+        elif period == "quarter":
+            month = ((start.month - 1) // 3 + 1) * 3
+            last = date(start.year, month, monthrange(start.year, month)[1])
         elif start.month == 12:
             last = date(start.year, 12, 31)
         else:
@@ -306,12 +311,20 @@ def discover_portal(domain, spec, seeds, args, cdx_lock):
             hint = parse_published_date(item.get("date_hint"))
             add(item["url"], item["queries"], hint.date() if hint else date_hint(item["url"], domain),
                 capture=item.get("wayback_timestamp"))
+        if spec and spec.enabled and spec.discovery_mode in {"wordpress", "sitemap"}:
+            limit = None if getattr(args, "full", False) else args.candidate_limit
+            discovered = discover_for_spec(spec, args.start_date, args.end_date)
+            counts[f"{spec.discovery_mode}_requested"] += 1
+            counts[f"{spec.discovery_mode}_candidates"] += len(discovered)
+            for item in islice(discovered, limit):
+                hint = parse_published_date(item.get("date_hint"))
+                add(item["url"], tuple(item["queries"]), hint.date() if hint else None)
         for url, origin, hint in islice(sitemap_candidates(client, args, counts), args.candidate_limit):
             add(url, (origin,), hint)
         if args.wordpress:
             for url, origin, hint in islice(wordpress_candidates(client, args, counts), args.candidate_limit):
                 add(url, (origin,), hint)
-        if spec and spec.template_url and args.index_step:
+        if spec and spec.enabled and spec.template_url and args.index_step:
             day = max(args.start_date, date(spec.earliest_year or args.start_date.year, 1, 1))
             while day <= args.end_date:
                 links, pages = archive_links(

@@ -8,6 +8,7 @@ the article id back. Resolution failures skip the item instead of aborting.
 
 from __future__ import annotations
 
+from calendar import monthrange
 import json
 import logging
 import re
@@ -38,6 +39,27 @@ def build_rss_query(term: str, domain: str, start_date: str, end_date: str) -> s
     parts.append(f"after:{start_date[:10]}")
     parts.append(f"before:{end_plus}")
     return " ".join(part for part in parts if part)
+
+
+def _add_months(day: date, months: int) -> date:
+    year = day.year + (day.month - 1 + months) // 12
+    month = (day.month - 1 + months) % 12 + 1
+    return date(year, month, min(day.day, monthrange(year, month)[1]))
+
+
+def search_windows(start_date, end_date, period: str = "quarter"):
+    """Yields inclusive (start, end) ISO date windows; Google News caps ~100 hits/query."""
+    start = date.fromisoformat(str(start_date)[:10])
+    end = date.fromisoformat(str(end_date)[:10])
+    step = {"month": 1, "quarter": 3, "year": 12}.get((period or "all").lower())
+    if not step:
+        yield start.isoformat(), end.isoformat()
+        return
+    cur = start
+    while cur <= end:
+        nxt = _add_months(cur, step)
+        yield cur.isoformat(), min(end, nxt - timedelta(days=1)).isoformat()
+        cur = nxt
 
 
 def rss_url(query: str) -> str:

@@ -153,6 +153,17 @@ Each registry entry may set `earliest_year`, the oldest year its dated index
 still lists. Days before that year are skipped instead of fetched and counted
 in `archive_days_skipped`.
 
+Registry entries also declare a `discovery_mode`:
+`index` (dated index template, default), `wayback` (CDX CLI candidates),
+`wordpress` (full public WP REST enumeration), `sitemap` (sitemap archive
+crawl), `google_news` (sharded Google News RSS fallback), or `manual`
+(documented gap; `enabled: false` skips all automated discovery). For
+`wordpress` and `sitemap` entries, `topic backfill` runs the discovery source
+inline before fetching articles; optional fields are `wp_api_base`,
+`sitemap_url`, `rate_limit_rps`, and `enabled`. `--query-period
+month|quarter|year|all` (default `quarter`) shards Google News searches so
+portals do not hit the ~100-result cap per query.
+
 ### Archive coverage audit and Wayback candidates
 
 Run historical URL discovery independently of a topic:
@@ -169,7 +180,11 @@ registry entry, or a larger step for spot checks. `--query` adds date-sharded
 Google News RSS searches, and `--seeds` merges candidate JSONL from a prior
 run or an external search. Use `--wayback-limit` to look up a bounded number
 of exact candidate URLs per portal with an optional independent capture window.
-`--related` expands verified publisher pages by one hop.
+`--related` expands verified publisher pages by one hop. Registry entries with
+`discovery_mode: wordpress` or `sitemap` are also queried automatically (use
+`--full` to enumerate every candidate instead of stopping at
+`--candidate-limit`). `--search-period month|quarter|year` controls the
+Google News RSS window size (default `year`).
 
 Output candidates carry the discovery source and any available date hint.
 Verification checks sampled article pages for a publication date and readable
@@ -196,6 +211,13 @@ format to check URLs that previously lacked a publication date. The output inclu
 by publisher and year. `no_candidate_evidence` means the
 input contained no assignable candidate for that year. An unverified URL date
 only contributes to the candidate count.
+
+Summarize per-portal and per-year coverage (including manual/disabled gaps from
+the registry) with one command:
+
+```bash
+python cli.py archive coverage --manifest data/reports/historical_verified.jsonl --start-date 2025-01-01 --end-date 2026-12-31 --out data/reports/archive_coverage.json
+```
 
 Verification prioritizes in-range date hints. Add `--head-probe` to stop
 reading a live page when its complete HTML head declares a publication date
@@ -252,6 +274,12 @@ Audit which portals still serve dated indexes and how far back they reach:
 python scripts/probe_archive_audit.py --tier 1 --out data/reports/archive_audit_t1.json
 ```
 
+For portals without a registry entry, the probe also tries generic dated-index
+templates (`/indeks?date=...`, `/indeks/YYYY/MM/DD`, `/search/YYYY-MM-DD`) and
+reports a `suggested_config` when article links match the probed date and the
+index does not ignore its date parameter. Disable this with
+`--no-template-discovery`.
+
 For portals whose dated index no longer reaches the target years, discover
 archived article URLs through the Wayback Machine CDX API and feed the
 candidate JSONL into the backfill:
@@ -263,7 +291,9 @@ python cli.py topic backfill --topic prabowo --start-date 2007-01-01 --end-date 
 
 `archive wayback` uses the portal's `article_regex` from
 `config/portal_archives.json`; entries with `discovery_mode: "wayback"` carry
-only `article_regex` and are skipped by the dated-index path. Pass `--regex`
+only `article_regex` and are skipped by the dated-index path. Entries marked
+`enabled: false` (for example `discovery_mode: "manual"` WAF/paywall portals)
+are skipped by every automated discovery path. Pass `--regex`
 for portals not in the registry. It sends one CDX request per portal with
 `--limit` rows (default 2000) and waits `--delay` seconds between portals.
 

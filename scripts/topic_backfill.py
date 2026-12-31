@@ -18,7 +18,8 @@ from processors.archive_registry import load_archive_registry
 from processors.content_policy import MIN_BODY_CHARS
 from processors.date_meta import WIB, article_metadata
 from processors.dedup import content_key, url_key
-from processors.google_news import search_google_news
+from processors.discovery_sources import discover_for_spec
+from processors.google_news import search_google_news, search_windows
 from processors.portal_catalog import resolve_topic_portals
 from processors.record_writer import build_topic_record
 from processors.report import write_report
@@ -76,7 +77,7 @@ def archive_jobs(domains, start, end, registry, pages=None):
         day = start + timedelta(days=offset)
         for domain in domains:
             spec = registry.get(domain)
-            if spec is None or not spec.template_url:
+            if spec is None or not spec.template_url or not spec.enabled:
                 continue
             if spec.earliest_year and day.year < spec.earliest_year:
                 continue
@@ -119,11 +120,12 @@ def archive_links(job, keywords, fetcher=None):
     return collected, pages_fetched
 
 
-def search_links(domains, queries, start, end):
-    """Yields (url, provenance) from Google News RSS for each domain and query."""
-    results = search_google_news(domains, queries, start.isoformat(), end.isoformat())
-    for item in results:
-        yield item["url"], item["provenance"]
+def search_links(domains, queries, start, end, period="quarter"):
+    """Yields (url, provenance) from Google News RSS, sharded to avoid the 100-hit cap."""
+    for window_start, window_end in search_windows(start, end, period):
+        results = search_google_news(domains, queries, window_start, window_end)
+        for item in results:
+            yield item["url"], item["provenance"]
 
 
 def kompas_edition_date(soup, url):
@@ -254,7 +256,13 @@ def run_backfill(args):
     archive = [] if args.no_archive or wayback_only else list(
         archive_jobs(domains, start, end, registry, pages=args.archive_pages)
     )
-    if not (archive or args.query or args.search_results):
+    source_items = []
+    if not args.no_archive and not wayback_only:
+        for domain in domains:
+            spec = registry.get(domain)
+            if spec is not None and spec.discovery_mode in {"wordpress", "sitemap"}:
+                source_items.extend(discover_for_spec(spec, start, end))
+    if not (archive or source_items or args.query or args.search_results):
         raise ValueError("Select a supported archive portal, --query, or --search-results")
     topic = config.topic.id
     default = config.get_output_path()
@@ -274,8 +282,12 @@ def run_backfill(args):
                 if line.strip():
                     hit = json.loads(line)
                     add(hit["url"], hit["queries"], hit.get("wayback_timestamp"))
+    for item in source_items:
+        add(item["url"], item["queries"])
     if args.query and not wayback_only:
-        for url, origin in search_links(domains, args.query, start, end):
+        for url, origin in search_links(
+            domains, args.query, start, end, getattr(args, "query_period", "quarter"),
+        ):
             add(url, (origin,))
     failures = 0
     pages_fetched = 0

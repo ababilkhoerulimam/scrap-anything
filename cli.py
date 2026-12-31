@@ -155,6 +155,7 @@ def main():
     t_backfill.add_argument("--archive-query", action="append", default=[], help="Additional archive headline term. Repeat to add more.")
     t_backfill.add_argument("--no-archive", action="store_true", help="Skip dated portal indexes")
     t_backfill.add_argument("--query", action="append", default=[], help="Google News RSS search term. Repeat to add more.")
+    t_backfill.add_argument("--query-period", default="quarter", choices=["month", "quarter", "year", "all"], help="Shard Google News queries to avoid the 100-hit cap (default: quarter)")
     t_backfill.add_argument("--search-results", type=Path, help="Import candidate JSONL with url and queries fields")
     t_backfill.add_argument("--wayback-only", action="store_true", help="Read Wayback captures from --search-results instead of contacting live publishers")
     t_backfill.add_argument("--workers", type=int, default=6)
@@ -195,10 +196,11 @@ def main():
     discover.add_argument("--max-sitemaps", type=int, default=8, help="Max sitemap requests per portal")
     discover.add_argument("--candidate-limit", type=int, default=500, help="Max candidates per portal for each of sitemap and WordPress")
     discover.add_argument("--wordpress", action="store_true", help="Check public WordPress REST and sample posts by year")
+    discover.add_argument("--full", action="store_true", help="Enumerate all candidates instead of sampling to --candidate-limit")
     discover.add_argument("--index-step", type=int, default=0, help="Days between dated index probes. 0 disables, 1 checks each day.")
     discover.add_argument("--index-pages", type=int, default=2, help="Max pages per sampled index day")
     discover.add_argument("--query", action="append", default=[], help="Optional Google News RSS term. Repeat for more terms.")
-    discover.add_argument("--search-period", choices=["month", "year"], default="year")
+    discover.add_argument("--search-period", choices=["month", "quarter", "year"], default="year")
     discover.add_argument("--wayback-limit", type=int, default=0, help="Max exact-URL CDX lookups per portal")
     discover.add_argument("--capture-start", type=date.fromisoformat, help="CDX start date (defaults to publication start)")
     discover.add_argument("--capture-end", type=date.fromisoformat, help="CDX end date (defaults to today)")
@@ -256,6 +258,13 @@ def main():
     coverage.add_argument("--start-date", type=date.fromisoformat, required=True)
     coverage.add_argument("--end-date", type=date.fromisoformat, required=True)
     coverage.add_argument("--out", "-o", type=Path, required=True)
+
+    a_coverage = archive_subparsers.add_parser("coverage", help="Per-portal and per-year archive coverage summary")
+    a_coverage.add_argument("--manifest", type=Path, action="append", required=True,
+                            help="Verification JSONL. Repeat to combine inputs.")
+    a_coverage.add_argument("--start-date", required=True, type=date.fromisoformat)
+    a_coverage.add_argument("--end-date", required=True, type=date.fromisoformat)
+    a_coverage.add_argument("--out", "-o", type=Path, default=None, help="Write the coverage JSON report here")
 
     a_wayback = archive_subparsers.add_parser("wayback", help="Discover archived article URLs via Wayback CDX")
     a_wayback.add_argument("--portal", action="append", help="Portal domain. Repeat to select several.")
@@ -564,6 +573,11 @@ def main():
             from scripts.edition_coverage import run_edition_coverage as run_archive
 
             failure = "Edition coverage failed"
+            archive_errors += (KeyError,)
+        elif args.archive_action == "coverage":
+            from scripts.archive_coverage import run_coverage as run_archive
+
+            failure = "Archive coverage failed"
             archive_errors += (KeyError,)
         elif args.archive_action == "solopos-years":
             from scripts.solopos_archive import run_solopos_archive as run_archive
