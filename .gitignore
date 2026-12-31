@@ -226,6 +226,7 @@ config/proxies.txt
 data/state/
 data/raw/
 data/analytics/
+data/reports/*.state/
 .hermes/
 
 # Local audit notes and read-only measurement scripts

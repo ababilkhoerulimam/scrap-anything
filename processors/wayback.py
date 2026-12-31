@@ -13,7 +13,7 @@ import json
 import logging
 import re
 import time
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import urlencode, urlsplit, urlunsplit
@@ -25,7 +25,33 @@ from processors.http_client import default_http_client
 logger = logging.getLogger("wayback")
 
 CDX_ENDPOINT = "https://web.archive.org/cdx/search/cdx"
+REPLAY_HOST = "web.archive.org"
 DEFAULT_DELAY = 1.0
+
+
+def parse_capture_timestamp(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{14}", value):
+        return None
+    try:
+        return datetime.strptime(value, "%Y%m%d%H%M%S")
+    except ValueError:
+        return None
+
+
+def replay_url(url, timestamp):
+    return f"https://{REPLAY_HOST}/web/{timestamp}id_/{url}"
+
+
+def replay_capture(url):
+    """Return the original URL and timestamp encoded in a replay URL."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.netloc != REPLAY_HOST:
+        return None
+    match = re.fullmatch(r"/web/([0-9]{14})(?:id_)?/(https?://.+)", parts.path)
+    if not match or parse_capture_timestamp(match[1]) is None:
+        return None
+    original = match[2] + (f"?{parts.query}" if parts.query else "")
+    return original, match[1]
 
 
 def _yyyymmdd(value) -> str:
@@ -34,10 +60,10 @@ def _yyyymmdd(value) -> str:
     return str(value).replace("-", "")[:8]
 
 
-def cdx_url(domain: str, start_date, end_date, limit: int) -> str:
+def cdx_url(domain: str, start_date, end_date, limit: int, *, match_type: str = "domain") -> str:
     params = [
         ("url", domain),
-        ("matchType", "domain"),
+        ("matchType", match_type),
         ("from", _yyyymmdd(start_date)),
         ("to", _yyyymmdd(end_date)),
         ("output", "json"),
@@ -78,7 +104,7 @@ def parse_cdx(body: bytes) -> List[Dict[str, str]]:
         if not isinstance(row, list) or len(row) < 2:
             continue
         timestamp, original = str(row[0]), str(row[1])
-        if timestamp.lower() == "timestamp" or not original:
+        if parse_capture_timestamp(timestamp) is None or not original:
             continue
         out.append({"timestamp": timestamp, "original": original})
     return out
@@ -128,7 +154,9 @@ def discover_wayback(
             if key in seen:
                 continue
             seen.add(key)
-            items.append({"url": url, "queries": [f"wayback:{row['timestamp'][:8]}"]})
+            timestamp = row["timestamp"]
+            items.append({"url": url, "queries": [f"wayback:{timestamp[:8]}"],
+                          "wayback_timestamp": timestamp})
             by_portal[domain] += 1
     return items, by_portal
 
@@ -177,7 +205,7 @@ def discover_wayback_exact(
             misses += 1
             continue
         ts = min(row["timestamp"] for row in rows)
-        items.append({"url": url, "queries": [f"wayback:{ts[:8]}"]})
+        items.append({"url": url, "queries": [f"wayback:{ts[:8]}"], "wayback_timestamp": ts})
     return items, misses
 
 

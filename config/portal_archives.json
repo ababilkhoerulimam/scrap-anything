@@ -15,7 +15,7 @@
   },
   "kompas.com": {
     "template_url": "https://indeks.kompas.com/?site=all&date={day:%Y-%m-%d}&page={page}",
-    "article_regex": "/read/\\d{4}/\\d{2}/\\d{2}/\\d+/",
+    "article_regex": "/read/\\d{4}/\\d{2}/\\d{2}/\\d+/|^/kompas-cetak/\\d{4}/\\d{2}/[^/]+/[^/]+\\.html?$",
     "max_pages": 10,
     "date_in_url": true,
     "earliest_year": 2008

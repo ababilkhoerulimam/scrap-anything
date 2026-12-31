@@ -70,6 +70,24 @@ class TopicBackfillTests(TestCase):
             self.assertEqual(payload["archive_coverage"], {"detik.com": 2004})
             self.assertEqual(payload["fetch_success_rate"], {"attempted": 2, "fetch_failed": 0, "rate": 1.0})
 
+    def test_pagination_passes_nonmatching_page_and_stops_on_repeated_links(self):
+        spec = topic_backfill.load_archive_registry()["detik.com"]
+        day = date(2019, 4, 17)
+        bodies = [
+            '<h2><a href="/berita/d-1/kabinet">Agenda kabinet</a></h2>',
+            '<h2><a href="/berita/d-2/demo">Demo mahasiswa</a></h2>',
+            '<h2><a href="/berita/d-2/demo?utm_source=index">Demo mahasiswa</a></h2>',
+        ]
+        urls = [spec.page_url(day, n) for n in range(1, 4)]
+        responses = [SimpleNamespace(url=url, content=html.encode()) for url, html in zip(urls, bodies)]
+        with patch.object(topic_backfill, "fetch_page", side_effect=responses) as get:
+            links, fetched = topic_backfill.archive_links(
+                ("detik.com", day, spec, 5), topic_backfill.re.compile("demo", topic_backfill.re.I),
+            )
+        self.assertEqual(get.call_count, 3)
+        self.assertEqual(fetched, 3)
+        self.assertEqual(links, {"https://news.detik.com/berita/d-2/demo": urls[1]})
+
     def test_query_uses_google_news_and_keeps_only_selected_portals(self):
         article_url = "https://news.detik.com/berita/d-123/prabowo-pidato"
         foreign_url = "https://other.example.org/2024/10/20/prabowo"
@@ -113,3 +131,83 @@ class TopicBackfillTests(TestCase):
             self.assertEqual(report["archive_pages"], 0)
             self.assertEqual(report["archive_days_skipped"], 2)
             self.assertEqual(report["archive_coverage"], {"detik.com": 2004})
+
+    def test_replays_a_later_capture_of_a_pre_2000_article(self):
+        article = "http://www.kompas.com/arsip/news.asp?id=123"
+        requested = f"https://web.archive.org/web/20010204090000id_/{article}"
+        actual = f"https://web.archive.org/web/20010205120000id_/{article}"
+        body = "Prabowo disebut dalam laporan tentang perkembangan politik di Jakarta. " * 5
+        page = f'<meta name="DC.date.issued" content="1998-05-23"><title>Kabar Jakarta</title><article><p>{body}</p></article>'
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            hits = root / "hits.jsonl"
+            hits.write_text(json.dumps({
+                "url": article, "queries": ["wayback:20010204"], "wayback_timestamp": "20010204090000",
+            }), encoding="utf-8")
+            args = self._args(
+                root, portal=["kompas.com"], no_archive=True, search_results=hits,
+                start_date=date(1998, 5, 1), end_date=date(1998, 5, 31),
+            )
+            unavailable = requests.Response()
+            unavailable.status_code = 404
+            unavailable.url = article
+            redirect = requests.Response()
+            redirect.status_code = 302
+            redirect.headers["Location"] = actual
+            snapshot = requests.Response()
+            snapshot.status_code = 200
+            snapshot.url = actual
+            snapshot._content = page.encode()
+            with patch.object(topic_backfill.requests, "get", side_effect=[unavailable, redirect, snapshot]) as get:
+                self.assertEqual(topic_backfill.run_backfill(args)["articles"], 1)
+            self.assertEqual([call.args[0] for call in get.call_args_list], [article, requested, actual])
+            row = json.loads(args.output.read_text(encoding="utf-8"))
+            self.assertEqual(row["url"], article)
+            self.assertEqual(row["publish_date"], "1998-05-23T00:00:00+07:00")
+            self.assertEqual(row["archive_snapshot_url"], actual)
+            self.assertEqual(row["archive_captured_at"], "2001-02-05T12:00:00+00:00")
+
+    def test_archive_only_rejects_capture_without_publication_date(self):
+        article = "http://www.kompas.com/artikel.html"
+        timestamp = "19991216090000"
+        url = f"https://web.archive.org/web/{timestamp}id_/{article}"
+        response = SimpleNamespace(content=b"<title>Prabowo</title>", url=url)
+        with patch.object(topic_backfill, "fetch_page", return_value=response) as fetch:
+            result = topic_backfill.extract_candidate(
+                (article, {"wayback:19991216"}, {(timestamp, article)}),
+                ("kompas.com",), None, date(1999, 1, 1), date(1999, 12, 31), "prabowo", True,
+            )
+        fetch.assert_called_once_with(url, ("kompas.com",), replay=True)
+        self.assertEqual(result, ("date_missing_or_outside_range", None))
+
+    def test_legacy_kompas_dateline_must_agree_with_edition_url(self):
+        article = "http://www.kompas.com/kompas-cetak/9905/03/UTAMA/berita.htm"
+        timestamp = "20000708182231"
+        url = f"https://web.archive.org/web/{timestamp}id_/{article}"
+        body = "Prabowo disebut dalam laporan tentang perkembangan politik di Jakarta. " * 5
+        html = f"<title>Kabar Jakarta</title><font>Senin,  3   Mei  1999</font><p>{body}</p>"
+        response = SimpleNamespace(text=html, content=html.encode(), url=url)
+        item = article, {"wayback:20000708"}, {(timestamp, article)}
+        start, end = date(1999, 5, 1), date(1999, 5, 31)
+        with patch.object(topic_backfill, "fetch_page", return_value=response):
+            status, row = topic_backfill.extract_candidate(
+                item, ("kompas.com",), topic_backfill.re.compile("Prabowo"), start, end, "prabowo", True,
+            )
+            self.assertEqual(status, "accepted")
+            self.assertEqual(row["publish_date"], "1999-05-03T00:00:00+07:00")
+            self.assertEqual(row["publication_date_source"], "kompas_edition_dateline")
+            response.content = html.replace("  3   Mei", "  4   Mei").encode()
+            status, _ = topic_backfill.extract_candidate(
+                item, ("kompas.com",), None, start, end, "prabowo", True,
+            )
+        self.assertEqual(status, "date_missing_or_outside_range")
+
+    def test_replay_cannot_redirect_outside_selected_portal(self):
+        redirect = requests.Response()
+        redirect.status_code = 302
+        redirect.headers["Location"] = "https://web.archive.org/web/20010101000000id_/https://other.example/news"
+        url = "https://web.archive.org/web/20010101000000id_/https://kompas.com/artikel.html"
+        with patch.object(topic_backfill.requests, "get", return_value=redirect) as get:
+            with self.assertRaises(ValueError):
+                topic_backfill.fetch_page(url, ("kompas.com",), replay=True)
+        self.assertEqual(get.call_count, 1)

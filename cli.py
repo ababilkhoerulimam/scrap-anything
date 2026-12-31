@@ -156,6 +156,7 @@ def main():
     t_backfill.add_argument("--no-archive", action="store_true", help="Skip dated portal indexes")
     t_backfill.add_argument("--query", action="append", default=[], help="Google News RSS search term. Repeat to add more.")
     t_backfill.add_argument("--search-results", type=Path, help="Import candidate JSONL with url and queries fields")
+    t_backfill.add_argument("--wayback-only", action="store_true", help="Read Wayback captures from --search-results instead of contacting live publishers")
     t_backfill.add_argument("--workers", type=int, default=6)
     t_backfill.add_argument("--output", "-o", type=Path)
 
@@ -182,6 +183,79 @@ def main():
 
     archive_parser = subparsers.add_parser("archive", help="Archive discovery helpers")
     archive_subparsers = archive_parser.add_subparsers(dest="archive_action", help="Archive actions")
+
+    discover = archive_subparsers.add_parser("discover", help="Discover and sample historical news URLs")
+    domains = discover.add_mutually_exclusive_group(required=True)
+    domains.add_argument("--portal", action="append", help="Publisher domain. Repeat for multiple domains.")
+    domains.add_argument("--all", dest="all_portals", action="store_true", help="Use the full publisher catalog")
+    discover.add_argument("--start-date", required=True, type=date.fromisoformat)
+    discover.add_argument("--end-date", required=True, type=date.fromisoformat)
+    discover.add_argument("--out", "-o", type=Path, required=True, help="Candidate JSONL for topic backfill")
+    discover.add_argument("--seeds", type=Path, action="append", default=[], help="Import candidate JSONL. Repeat as needed.")
+    discover.add_argument("--max-sitemaps", type=int, default=8, help="Max sitemap requests per portal")
+    discover.add_argument("--candidate-limit", type=int, default=500, help="Max candidates per portal for each of sitemap and WordPress")
+    discover.add_argument("--wordpress", action="store_true", help="Check public WordPress REST and sample posts by year")
+    discover.add_argument("--index-step", type=int, default=0, help="Days between dated index probes. 0 disables, 1 checks each day.")
+    discover.add_argument("--index-pages", type=int, default=2, help="Max pages per sampled index day")
+    discover.add_argument("--query", action="append", default=[], help="Optional Google News RSS term. Repeat for more terms.")
+    discover.add_argument("--search-period", choices=["month", "year"], default="year")
+    discover.add_argument("--wayback-limit", type=int, default=0, help="Max exact-URL CDX lookups per portal")
+    discover.add_argument("--capture-start", type=date.fromisoformat, help="CDX start date (defaults to publication start)")
+    discover.add_argument("--capture-end", type=date.fromisoformat, help="CDX end date (defaults to today)")
+    discover.add_argument("--verify", type=int, default=0, help="Max candidate pages to verify per portal")
+    discover.add_argument("--related", type=int, default=0, help="Max related URLs retained per verified page")
+    discover.add_argument("--edition-page", action="append", default=[], help="Public catalog URL for a separate PDF links manifest. Repeat as needed.")
+    discover.add_argument("--workers", type=int, default=6, help="Number of portal workers")
+    discover.add_argument("--resume", action="store_true", help="Reuse completed portal checkpoints for matching options")
+
+    verify = archive_subparsers.add_parser("verify", help="Verify publication dates and article text in historical manifests")
+    verify.add_argument("--manifest", type=Path, action="append", required=True, help="Candidate JSONL. Repeat to combine inputs.")
+    verify.add_argument("--start-date", type=date.fromisoformat, required=True)
+    verify.add_argument("--end-date", type=date.fromisoformat, required=True)
+    verify.add_argument("--out", "-o", type=Path, required=True, help="Per-URL verification JSONL")
+    verify.add_argument("--workers", type=int, default=8, help="Number of publisher workers")
+    verify.add_argument("--retry-failed", action="store_true", help="Retry previously logged transient failures")
+    verify.add_argument("--recheck-missing", action="store_true", help="Recheck URLs previously missing publication dates")
+    verify.add_argument("--skip-outside-hints", action="store_true", help="Skip an out-of-range URL date without a capture or prior verified publication date")
+    verify.add_argument("--head-probe", action="store_true", help="Stop a live download once the HTML head proves the date is outside the window")
+
+    editions = archive_subparsers.add_parser("kompas-editions", help="Discover articles under archived legacy Kompas edition paths")
+    editions.add_argument("--edition-date", type=date.fromisoformat, action="append", default=[], help="Repeat to select more dates")
+    editions.add_argument("--edition-start", type=date.fromisoformat)
+    editions.add_argument("--edition-end", type=date.fromisoformat)
+    editions.add_argument("--step", type=int, default=1, help="Days between probes in the edition range")
+    editions.add_argument("--resume", action="store_true", help="Reuse completed edition requests")
+    editions.add_argument("--retry-failed", action="store_true", help="Retry failed edition requests")
+    editions.add_argument("--capture-start", type=date.fromisoformat)
+    editions.add_argument("--capture-end", type=date.fromisoformat)
+    editions.add_argument("--limit", type=int, default=200, help="Maximum CDX rows per edition")
+    editions.add_argument("--delay", type=float, default=1.0)
+    editions.add_argument("--timeout", type=float, default=25.0)
+    editions.add_argument("--out", "-o", type=Path, required=True)
+
+    solopos = archive_subparsers.add_parser("solopos-years", help="Discover dated candidates from public Solopos Pusat Data catalogs")
+    solopos.add_argument("--year", type=int, action="append", required=True)
+    solopos.add_argument("--pages", type=int, default=2, help="Maximum public catalog pages per year")
+    solopos.add_argument("--out", "-o", type=Path, required=True)
+
+    pdf = archive_subparsers.add_parser("pdf-edition", help="Extract and segment candidate articles from a local newspaper PDF")
+    pdf.add_argument("--pdf", type=Path, required=True)
+    pdf.add_argument("--page", type=int, action="append", default=[], help="Page to process. Repeat or omit for all pages.")
+    pdf.add_argument("--publisher", required=True)
+    pdf.add_argument("--source-url")
+    pdf.add_argument("--issue-start", type=date.fromisoformat)
+    pdf.add_argument("--issue-end", type=date.fromisoformat)
+    pdf.add_argument("--ocr", choices=["auto", "force", "off"], default="auto")
+    pdf.add_argument("--dpi", type=int, default=200)
+    pdf.add_argument("--out", "-o", type=Path, required=True)
+
+    coverage = archive_subparsers.add_parser("edition-coverage", help="Distinguish unscanned dates from empty, failed and verified edition probes")
+    coverage.add_argument("--evidence", type=Path, action="append", required=True, help="Edition discovery report JSON")
+    coverage.add_argument("--verified", type=Path, action="append", default=[], help="Per-URL archive verification JSONL")
+    coverage.add_argument("--portal", action="append", default=[], help="Restrict the report to these publisher domains")
+    coverage.add_argument("--start-date", type=date.fromisoformat, required=True)
+    coverage.add_argument("--end-date", type=date.fromisoformat, required=True)
+    coverage.add_argument("--out", "-o", type=Path, required=True)
 
     a_wayback = archive_subparsers.add_parser("wayback", help="Discover archived article URLs via Wayback CDX")
     a_wayback.add_argument("--portal", action="append", help="Portal domain. Repeat to select several.")
@@ -475,6 +549,48 @@ def main():
                 print(json.dumps(run_wayback_discovery(args), indent=2))
             except (ValueError, OSError, RequestException) as exc:
                 parser.exit(1, f"Wayback discovery failed: {exc}\n")
+        elif args.archive_action == "discover":
+            from scripts.historical_discovery import run_discovery
+
+            try:
+                print(json.dumps(run_discovery(args), indent=2))
+            except (ValueError, OSError, RequestException) as exc:
+                parser.exit(1, f"Historical archive discovery failed: {exc}\n")
+        elif args.archive_action == "verify":
+            from scripts.historical_verification import run_verification
+
+            try:
+                print(json.dumps(run_verification(args), indent=2))
+            except (ValueError, OSError, RequestException) as exc:
+                parser.exit(1, f"Historical archive verification failed: {exc}\n")
+        elif args.archive_action == "kompas-editions":
+            from scripts.kompas_editions import run_kompas_editions
+
+            try:
+                print(json.dumps(run_kompas_editions(args), indent=2))
+            except (ValueError, OSError, RequestException) as exc:
+                parser.exit(1, f"Kompas edition discovery failed: {exc}\n")
+        elif args.archive_action == "edition-coverage":
+            from scripts.edition_coverage import run_edition_coverage
+
+            try:
+                print(json.dumps(run_edition_coverage(args), indent=2))
+            except (ValueError, OSError, RequestException, KeyError) as exc:
+                parser.exit(1, f"Edition coverage failed: {exc}\n")
+        elif args.archive_action == "solopos-years":
+            from scripts.solopos_archive import run_solopos_archive
+
+            try:
+                print(json.dumps(run_solopos_archive(args), indent=2))
+            except (ValueError, OSError, RequestException) as exc:
+                parser.exit(1, f"Solopos catalog discovery failed: {exc}\n")
+        elif args.archive_action == "pdf-edition":
+            from scripts.pdf_editions import run_pdf_edition
+
+            try:
+                print(json.dumps(run_pdf_edition(args), indent=2))
+            except (ValueError, OSError, RuntimeError) as exc:
+                parser.exit(1, f"PDF edition extraction failed: {exc}\n")
         else:
             archive_parser.print_help()
 

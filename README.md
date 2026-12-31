@@ -155,6 +155,97 @@ in `archive_days_skipped`.
 
 ### Archive coverage audit and Wayback candidates
 
+Run historical URL discovery independently of a topic:
+
+```bash
+python cli.py archive discover --all --start-date 1995-01-01 --end-date 2019-12-31 --max-sitemaps 3 --candidate-limit 40 --verify 2 --out data/reports/historical_discovery.jsonl
+python cli.py archive discover --portal kompas.com --portal detik.com --start-date 1998-01-01 --end-date 2019-12-31 --index-step 365 --wordpress --verify 8 --related 3 --out data/reports/historical_pilot.jsonl
+```
+
+The command reads publisher-declared and common sitemap URLs, including
+nested and compressed sitemaps. `--wordpress` samples public post endpoints
+by year. Use `--index-step 1` to scan every date supported by its publisher
+registry entry, or a larger step for spot checks. `--query` adds date-sharded
+Google News RSS searches, and `--seeds` merges candidate JSONL from a prior
+run or an external search. Use `--wayback-limit` to look up a bounded number
+of exact candidate URLs per portal with an optional independent capture window.
+`--related` expands verified publisher pages by one hop.
+
+Output candidates carry the discovery source and any available date hint.
+Verification checks sampled article pages for a publication date and readable
+text. URL dates, index dates, and sitemap `lastmod` are insufficient to
+verify publication. The sidecar report gives counts and sample results per
+portal. Pass the JSONL to `topic backfill --search-results` with the
+matching portals and a topic configuration when you need article content.
+Rerun the discovery command with the same arguments plus `--resume` to reuse
+completed portal checkpoints. `--edition-page` collects public same-portal
+PDF links in a separate edition manifest for later processing.
+
+Verify all URLs in one or more manifests without selecting a topic:
+
+```bash
+python cli.py archive verify --manifest data/reports/historical_discovery.jsonl --start-date 1995-01-01 --end-date 2019-12-31 --out data/reports/historical_verified.jsonl
+```
+
+The command checks publisher dates and extractable article text, using a
+Wayback capture from the manifest if needed. SQLite records each completed URL.
+Rerun the same command to resume, or add `--retry-failed` to retry transient
+network failures. Use `--recheck-missing` after adding a publisher's dateline
+format to check URLs that previously lacked a publication date. The output includes per-URL reasons, a summary, an
+`.accepted.jsonl` manifest ready for topic backfill, and a `.coverage.csv`
+by publisher and year. `no_candidate_evidence` means the
+input contained no assignable candidate for that year. An unverified URL date
+only contributes to the candidate count.
+
+Verification prioritizes in-range date hints. Add `--head-probe` to stop
+reading a live page when its complete HTML head declares a publication date
+outside the requested window. `--skip-outside-hints` is a separate opt-in
+that skips clear out-of-range URL dates when there is no earlier verified
+date or known capture. URL dates alone can be misleading, so this shortcut
+is disabled by default.
+
+To discover Kompas articles by edition date without a list of individual URLs:
+
+```bash
+python cli.py archive kompas-editions --edition-date 1999-03-06 --edition-date 1999-05-03 --capture-end 2002-12-31 --out data/reports/kompas_editions_1999.jsonl
+python cli.py archive verify --manifest data/reports/kompas_editions_1999.jsonl --start-date 1999-01-01 --end-date 1999-12-31 --out data/reports/kompas_editions_1999_verified.jsonl
+```
+
+Each CDX request is scoped to one legacy edition directory. The report records
+any failed queries and editions where the CDX row limit was reached. The
+edition date inferred from the URL becomes verified only when it agrees with
+the archived publication metadata or the original printed dateline.
+
+Use `--edition-start`, `--edition-end`, and `--step` for a scheduled
+sample of dates. Add `--resume --retry-failed` to reuse successful probes and
+retry failed ones. Public Solopos catalogs and the day-level coverage report
+have their own commands:
+
+```bash
+python cli.py archive solopos-years --year 1999 --year 2002 --pages 2 --out data/reports/solopos_catalog.jsonl
+python cli.py archive edition-coverage --evidence data/reports/kompas_editions_1999.report.json --evidence data/reports/solopos_catalog.report.json --verified data/reports/kompas_editions_1999_verified.jsonl --start-date 1999-01-01 --end-date 2002-12-31 --out data/reports/edition_coverage.csv
+```
+
+The coverage report distinguishes unscanned dates, failed requests, completed
+probes, limited samples, and verified articles. Solopos yearly catalog probes
+remain year-level evidence, and member-only article bodies require access from
+the publisher.
+
+For an accessible local newspaper PDF, install `.[pdf]` for embedded text
+or `.[pdf-ocr]` for scans:
+
+```bash
+python cli.py archive pdf-edition --pdf issue.pdf --page 3 --publisher Aktual --issue-start 2014-02-01 --issue-end 2014-02-15 --out data/reports/issue_articles.jsonl
+```
+
+The default OCR mode uses the embedded text when available and falls back to
+OCR for pages with little text. Output includes proposed headlines, body
+regions, OCR/embedded-text provenance, and the supplied issue date range.
+The `.pages.jsonl` sidecar keeps the original detected text lines and coordinates
+for layout review.
+Article boundaries and reading order require review, especially on pages
+with multiple stories or stories continued on another page.
+
 Audit which portals still serve dated indexes and how far back they reach:
 
 ```bash
@@ -182,6 +273,30 @@ known URL list instead (one URL per line; earliest capture in the range wins):
 ```bash
 python cli.py archive wayback --urls-file data/raw/kompas_candidates.txt --start-date 2007-01-01 --end-date 2007-12-31 --out data/raw/wayback_kompas_2007.jsonl
 ```
+
+For older news, set the **capture window** in `archive wayback` independently
+of the **publication window** in `topic backfill`. A page published in 1998,
+for example, may first have been captured several years later. Use known
+article URLs from public catalogs or indexes, or use a portal and an
+`--regex` matching its historical article paths. Kompas already includes
+its legacy `/kompas-cetak/` article pattern:
+
+```bash
+python cli.py archive wayback --urls-file data/raw/historical_article_urls.txt --start-date 1998-01-01 --end-date 2005-12-31 --out data/raw/wayback_historical.jsonl
+python cli.py topic backfill --topic prabowo --portal kompas.com --start-date 1998-01-01 --end-date 2003-12-31 --wayback-only --workers 1 --search-results data/raw/wayback_historical.jsonl --output data/raw/news/prabowo-historical.jsonl
+```
+
+Backfill tries the snapshot if the live article cannot be fetched or fails
+article validation. With `--wayback-only` it reads captures directly. Regenerate
+older candidate files to include the full timestamp required for replay.
+Results retain the publisher URL and add `archive_snapshot_url` and
+`archive_captured_at` for rows extracted from a snapshot. The publication
+date must come from the page's own metadata, including explicit
+`datePublished` or `DC.date.issued` fields, or from a legacy Kompas
+`/kompas-cetak/YYMM/DD/…` dateline that agrees with the edition URL. Pages that only have a known
+capture date are excluded from the publication window. This path handles
+public HTML; scanned newspapers, PDFs, and subscriber-only collections
+require separate sources and extraction.
 
 ### Social Media Harvesting
 

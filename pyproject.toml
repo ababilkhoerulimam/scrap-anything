@@ -38,6 +38,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+pdf = [
+    "PyMuPDF>=1.24,<2",
+]
+pdf-ocr = [
+    "PyMuPDF>=1.24,<2",
+    "rapidocr-onnxruntime>=1.4,<2",
+]
 analytics = [
     "duckdb>=0.10.0",
 ]

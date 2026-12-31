@@ -59,6 +59,7 @@ class WaybackTests(TestCase):
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0]["url"], "http://www.kompas.com/read/2007/01/15/123/amran")
         self.assertEqual(items[0]["queries"], ["wayback:20070115"])
+        self.assertEqual(items[0]["wayback_timestamp"], "20070115120000")
         self.assertEqual(counts["kompas.com"], 1)
         self.assertIn("from=20070101", seen["url"])
 
@@ -92,6 +93,12 @@ class WaybackTests(TestCase):
                 res = wayback.run_wayback_discovery(args)
         self.assertEqual(res["candidates"], 1)
 
+    def test_kompas_registry_discovers_legacy_edition_articles(self):
+        pattern = wayback.load_archive_registry()["kompas.com"].article_regex
+        self.assertTrue(pattern.search("/kompas-cetak/9905/03/UTAMA/berita.htm"))
+        self.assertFalse(pattern.search("/kompas-cetak/9905/03/"))
+        self.assertTrue(pattern.search("/read/2007/01/15/123/berita"))
+
     def test_cdx_url_exact_omits_wildcard(self):
         url = wayback.cdx_url_exact("http://www.kompas.com/read/2007/01/15/1/x", date(2007, 1, 1), date(2007, 12, 31), 5)
         self.assertIn("url=http%3A%2F%2Fwww.kompas.com%2Fread%2F2007%2F01%2F15%2F1%2Fx", url)
@@ -119,6 +126,7 @@ class WaybackTests(TestCase):
         self.assertEqual(items, [{
             "url": "http://www.kompas.com/read/2007/01/15/1/x",
             "queries": ["wayback:20070115"],
+            "wayback_timestamp": "20070115120000",
         }])
 
     def test_discover_wayback_exact_counts_misses_and_survives_errors(self):
@@ -153,7 +161,8 @@ class WaybackTests(TestCase):
             lines = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(res["mode"], "exact")
         self.assertEqual(res["candidates"], 1)
-        self.assertEqual(lines, [{"url": "https://www.detik.com/berita/d-123/x", "queries": ["wayback:20070615"]}])
+        self.assertEqual(lines, [{"url": "https://www.detik.com/berita/d-123/x", "queries": ["wayback:20070615"],
+                                  "wayback_timestamp": "20070615120000"}])
 
     def test_run_wayback_discovery_requires_portal_or_urls_file(self):
         with TemporaryDirectory() as directory:
@@ -179,4 +188,5 @@ class WaybackTests(TestCase):
             lines = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
         self.assertEqual(res["candidates"], 1)
         self.assertEqual(res["by_portal"], {"detik.com": 1})
-        self.assertEqual(lines, [{"url": "https://www.detik.com/berita/d-123/x", "queries": ["wayback:20070615"]}])
+        self.assertEqual(lines, [{"url": "https://www.detik.com/berita/d-123/x", "queries": ["wayback:20070615"],
+                                  "wayback_timestamp": "20070615120000"}])

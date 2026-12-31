@@ -11,7 +11,7 @@ from dateutil.parser import isoparse
 WIB = timezone(timedelta(hours=7))
 PUBLISHED_META = {
     "article:published_time", "datepublished", "dtk:publishdate",
-    "pubdate", "publishdate", "publication_date", "parsely-pub-date",
+    "pubdate", "publishdate", "publication_date", "parsely-pub-date", "dc.date.issued", "dcterms.issued",
 }
 
 _META_TAG = re.compile(r"<meta\b[^>]*>", re.I)
@@ -66,6 +66,7 @@ def article_metadata(soup) -> Optional[datetime]:
         if found is None:
             return None
         dates.extend(found)
+    dates.extend(tag["datetime"] for tag in soup.select('time[itemprop="datePublished"][datetime]'))
     for value in dates:
         stamp = parse_published_date(value)
         if stamp is not None:

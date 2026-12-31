@@ -2,7 +2,7 @@
 
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
@@ -16,35 +16,49 @@ import requests
 from channels.portal_news import extract_clean_article_text, extract_title
 from processors.archive_registry import load_archive_registry
 from processors.content_policy import MIN_BODY_CHARS
-from processors.date_meta import article_metadata
+from processors.date_meta import WIB, article_metadata
 from processors.dedup import content_key, url_key
 from processors.google_news import search_google_news
 from processors.portal_catalog import resolve_topic_portals
 from processors.record_writer import build_topic_record
 from processors.report import write_report
 from processors.topic_config import load_topic_config
+from processors.wayback import parse_capture_timestamp, replay_capture, replay_url
 
 
 BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
     "Accept-Language": "id-ID,id;q=0.9,en;q=0.8",
 }
+KOMPAS_EDITION_PATH = re.compile(r"^/kompas-cetak/(\d{2})(\d{2})/(\d{2})/[^/]+/[^/]+\.html?$", re.I)
+INDONESIAN_MONTHS = (
+    "januari", "februari", "maret", "april", "mei", "juni",
+    "juli", "agustus", "september", "oktober", "november", "desember",
+)
+KOMPAS_EDITION_LINE = re.compile(
+    r"(?:senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu),?\s+"
+    r"(\d{1,2})\s+(" + "|".join(INDONESIAN_MONTHS) + r")\s+(\d{4})",
+    re.I,
+)
 
 
 def allowed_url(url, domains):
     parsed = urlsplit(url)
     host = parsed.hostname or ""
+    default_port = {"http": 80, "https": 443}.get(parsed.scheme)
     return (
-        parsed.scheme in {"http", "https"}
-        and parsed.netloc.lower() == host
+        default_port is not None
+        and parsed.netloc.lower() in {host, f"{host}:{default_port}"}
         and any(host == domain or host.endswith("." + domain) for domain in domains)
     )
 
 
-def fetch_page(url, domains, data=None):
+def fetch_page(url, domains, data=None, *, replay=False):
     """Check redirect targets before sending requests to them."""
     for _ in range(5):
-        if not allowed_url(url, domains):
+        capture = replay_capture(url) if replay else None
+        original_url = capture[0] if capture else url
+        if (replay and capture is None) or not allowed_url(original_url, domains):
             raise ValueError("URL outside selected portals")
         if data is None:
             response = requests.get(url, timeout=(5, 12), allow_redirects=False, headers=BROWSER_HEADERS)
@@ -70,35 +84,38 @@ def archive_jobs(domains, start, end, registry, pages=None):
             yield domain, day, spec, cap
 
 
-def archive_links(job, keywords):
-    """Collects matching article links for one portal-day, paginating until empty."""
+def archive_links(job, keywords, fetcher=None):
+    """Collect article links until the index stops yielding new article URLs."""
     domain, day, spec, cap = job
+    fetch = fetcher or fetch_page
     collected = {}
+    seen = set()
     pages_fetched = 0
     for page in range(1, cap + 1):
         index_url = spec.page_url(day, page)
         try:
-            response = fetch_page(index_url, (domain,), spec.form_data(day, page))
+            response = fetch(index_url, (domain,), spec.form_data(day, page))
         except (requests.RequestException, ValueError):
             if page == 1:
                 return None, pages_fetched
             break
         pages_fetched += 1
         soup = BeautifulSoup(response.content, "html.parser")
-        new_links = {}
+        new_links = set()
         for link in soup.select("h2 a[href], h3 a[href], h4 a[href], a:has(h2), a:has(h3), a.desc-text[href]"):
             url = urljoin(response.url, link.get("href", ""))
             title = link.get_text(" ", strip=True)
-            if (
-                url not in collected
-                and allowed_url(url, (domain,))
-                and spec.article_regex.search(urlsplit(url).path)
-                and keywords.search(title)
-            ):
-                new_links[url] = index_url
+            if not allowed_url(url, (domain,)) or not spec.article_regex.search(urlsplit(url).path):
+                continue
+            key = url_key(url)
+            if key in seen:
+                continue
+            new_links.add(key)
+            if keywords is None or keywords.search(title):
+                collected.setdefault(url, index_url)
         if not new_links:
             break
-        collected.update(new_links)
+        seen.update(new_links)
     return collected, pages_fetched
 
 
@@ -109,31 +126,98 @@ def search_links(domains, queries, start, end):
         yield item["url"], item["provenance"]
 
 
-def extract_candidate(item, domains, keywords, start, end, topic):
-    url, discoveries = item
-    try:
-        response = fetch_page(url, domains)
-    except (requests.RequestException, ValueError):
-        return "fetch_failed", None
+def kompas_edition_date(soup, url):
+    """Require the printed dateline to agree with the archived edition URL."""
+    parts = urlsplit(url)
+    if parts.hostname not in {"www.kompas.com", "kompas.com"}:
+        return None
+    edition = KOMPAS_EDITION_PATH.fullmatch(parts.path)
+    if not edition or soup.select_one('script[type="application/ld+json"]'):
+        return None
+    title = soup.title.get_text(" ", strip=True) if soup.title else ""
+    _, separator, title_dateline = title.rpartition(" -- ")
+    datelines = [title_dateline] if separator else []
+    datelines.extend(soup.stripped_strings)
+    for line in datelines:
+        match = KOMPAS_EDITION_LINE.fullmatch(line)
+        if not match:
+            continue
+        day, month, year = int(match[1]), INDONESIAN_MONTHS.index(match[2].lower()) + 1, int(match[3])
+        if (year % 100, month, day) != tuple(map(int, edition.groups())):
+            continue
+        try:
+            return datetime(year, month, day, tzinfo=WIB)
+        except ValueError:
+            return None
+    return None
+
+
+def extract_article(response, url, discoveries, domains, keywords, start, end, topic, capture=None, *, split_date_status=False):
     soup = BeautifulSoup(response.content, "html.parser")
     stamp = article_metadata(soup)
-    if stamp is None or not start <= stamp.date() <= end:
+    from_edition = False
+    if stamp is None and capture:
+        stamp = kompas_edition_date(soup, url)
+        from_edition = stamp is not None
+    if split_date_status:
+        if stamp is None:
+            return "publication_date_missing", None
+        if not start <= stamp.date() <= end:
+            return "publication_outside_window", None
+    elif stamp is None or not start <= stamp.date() <= end:
         return "date_missing_or_outside_range", None
+    if capture:
+        captured_at = parse_capture_timestamp(capture).replace(tzinfo=timezone.utc)
+        if stamp.date() > captured_at.astimezone(WIB).date():
+            return "date_after_capture", None
     canonical = soup.select_one('link[rel="canonical"][href]')
-    canonical_url = urljoin(response.url, canonical["href"]) if canonical else response.url
+    canonical_url = urljoin(url, canonical["href"]) if canonical else url
     if allowed_url(canonical_url, domains):
         url = canonical_url
-    else:
-        url = response.url
     url = urlunsplit(urlsplit(url)._replace(fragment=""))
     host = urlsplit(url).hostname.removeprefix("www.")
     title = extract_title(response.text, url)
     content = extract_clean_article_text(response.text, host)
-    if not title or not content or len(content) < MIN_BODY_CHARS or not keywords.search(f"{title}\n{content}"):
+    if not title or not content or len(content) < MIN_BODY_CHARS or (
+        keywords is not None and not keywords.search(f"{title}\n{content}")
+    ):
         return "unrelated_or_no_body", None
     row = build_topic_record(url, title, content, topic, host, stamp.isoformat())
     row["discovery_queries"] = sorted(discoveries)
+    if capture:
+        row["archive_snapshot_url"] = response.url
+        row["archive_captured_at"] = captured_at.isoformat()
+    if from_edition:
+        row["publication_date_source"] = "kompas_edition_dateline"
     return "accepted", row
+
+
+def extract_candidate(item, domains, keywords, start, end, topic, wayback_only=False):
+    url, discoveries, captures = item
+    status = "fetch_failed"
+    if not wayback_only:
+        try:
+            response = fetch_page(url, domains)
+        except (requests.RequestException, ValueError):
+            pass
+        else:
+            status, row = extract_article(response, response.url, discoveries, domains, keywords, start, end, topic)
+            if row:
+                return status, row
+    for timestamp, original in sorted(captures):
+        try:
+            response = fetch_page(replay_url(original, timestamp), domains, replay=True)
+        except (requests.RequestException, ValueError):
+            continue
+        replayed_url, actual_timestamp = replay_capture(response.url)
+        status, row = extract_article(
+            response, replayed_url, discoveries, domains, keywords, start, end, topic, capture=actual_timestamp,
+        )
+        if row:
+            return status, row
+    if wayback_only and not captures:
+        return "snapshot_missing", None
+    return status, None
 
 
 def run_backfill(args):
@@ -164,7 +248,12 @@ def run_backfill(args):
             last = min(end, cutoff - timedelta(days=1))
             if last >= start:
                 skipped_days += (last - start).days + 1
-    archive = [] if args.no_archive else list(archive_jobs(domains, start, end, registry, pages=args.archive_pages))
+    wayback_only = getattr(args, "wayback_only", False)
+    if wayback_only and not args.search_results:
+        raise ValueError("--wayback-only requires --search-results from archive wayback")
+    archive = [] if args.no_archive or wayback_only else list(
+        archive_jobs(domains, start, end, registry, pages=args.archive_pages)
+    )
     if not (archive or args.query or args.search_results):
         raise ValueError("Select a supported archive portal, --query, or --search-results")
     topic = config.topic.id
@@ -172,21 +261,22 @@ def run_backfill(args):
     output = Path(args.output) if args.output else default.with_name(f"{default.stem}-{start}_to_{end}.jsonl")
     candidates = {}
 
-    def add(url, discovery):
+    def add(url, discoveries, timestamp=None):
         if allowed_url(url, domains):
-            item = candidates.setdefault(url_key(url), (url, set()))
-            item[1].add(discovery)
+            item = candidates.setdefault(url_key(url), (url, set(), set()))
+            item[1].update(discoveries)
+            if parse_capture_timestamp(timestamp) is not None:
+                item[2].add((timestamp, urlunsplit(urlsplit(url)._replace(fragment=""))))
 
     if args.search_results:
         with args.search_results.open(encoding="utf-8-sig") as source:
             for line in source:
                 if line.strip():
                     hit = json.loads(line)
-                    for origin in hit["queries"]:
-                        add(hit["url"], origin)
-    if args.query:
+                    add(hit["url"], hit["queries"], hit.get("wayback_timestamp"))
+    if args.query and not wayback_only:
         for url, origin in search_links(domains, args.query, start, end):
-            add(url, origin)
+            add(url, (origin,))
     failures = 0
     pages_fetched = 0
     counts = Counter()
@@ -198,9 +288,9 @@ def run_backfill(args):
                 failures += 1
                 continue
             for url, origin in links.items():
-                add(url, origin)
+                add(url, (origin,))
         results = pool.map(
-            lambda item: extract_candidate(item, domains, keywords, start, end, topic),
+            lambda item: extract_candidate(item, domains, keywords, start, end, topic, wayback_only),
             candidates.values(),
         )
         if output.exists():
