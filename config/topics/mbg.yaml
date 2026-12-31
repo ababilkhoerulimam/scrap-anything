@@ -1,5 +1,5 @@
 # Topic Configuration: Makan Bergizi Gratis (MBG)
-# 1-year news harvest (2025-12-26 s.d. 2026-12-26)
+# Full coverage since program launch on 2025-01-06 (WIB) through 2026-12-31.
 
 topic:
   id: "mbg"
@@ -11,11 +11,15 @@ topic:
 keywords:
   program:
     - "makan bergizi gratis"
+    - "program makan bergizi gratis"
     - "program makan bergizi"
     - "makan bergizi"
     - "mbg"
     - "program mbg"
+    - "menu mbg"
     - "makan siang gratis"
+    - "program makan siang gratis"
+    - "uji coba makan bergizi gratis"
   kelembagaan:
     - "badan gizi nasional"
     - "bgn"
@@ -23,13 +27,19 @@ keywords:
     - "satuan pelayanan pemenuhan gizi"
     - "dapur sppg"
     - "dapur mbg"
+    - "kepala badan gizi nasional"
+    - "dadan hindayana"
   isu:
     - "keracunan mbg"
     - "keracunan makan bergizi"
     - "keracunan sppg"
+    - "insiden mbg"
     - "anggaran mbg"
+    - "anggaran makan bergizi"
     - "anggaran makan bergizi gratis"
     - "korupsi mbg"
+    - "evaluasi program mbg"
+    - "penerima manfaat mbg"
 
 portals:
   presets:
@@ -38,8 +48,8 @@ portals:
   exclude: []
 
 discovery:
-  window_start: "2025-12-26"
-  window_end: "2026-12-26"
+  window_start: "2025-01-06"
+  window_end: "2026-12-31"
   max_sitemaps: 80
   max_urls_per_portal: 5000
   max_tag_pages: 60
@@ -47,9 +57,13 @@ discovery:
     - "makan-bergizi-gratis"
     - "mbg"
     - "program-mbg"
+    - "program-makan-bergizi"
+    - "makan-bergizi"
     - "badan-gizi-nasional"
     - "sppg"
+    - "dapur-sppg"
     - "keracunan-mbg"
+    - "anggaran-mbg"
   sources:
     - "wordpress_rest"
     - "sitemap"
