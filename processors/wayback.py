@@ -61,33 +61,27 @@ def _yyyymmdd(value) -> str:
 
 
 def cdx_url(domain: str, start_date, end_date, limit: int, *, match_type: str = "domain") -> str:
-    params = [
-        ("url", domain),
-        ("matchType", match_type),
-        ("from", _yyyymmdd(start_date)),
-        ("to", _yyyymmdd(end_date)),
-        ("output", "json"),
-        ("filter", "statuscode:200"),
-        ("filter", "mimetype:text/html"),
-        ("collapse", "urlkey"),
-        ("limit", str(limit)),
-        ("fl", "timestamp,original"),
-    ]
-    return f"{CDX_ENDPOINT}?{urlencode(params)}"
+    return _cdx_query_url(domain, start_date, end_date, limit, match_params=(("matchType", match_type),))
 
 
 def cdx_url_exact(url: str, start_date, end_date, limit: int) -> str:
     """Exact-URL CDX query; cheaper than wildcard and survives CDX slowdowns."""
+    return _cdx_query_url(url, start_date, end_date, limit)
+
+
+def _cdx_query_url(url, start_date, end_date, limit, *, match_params=()):
     params = [
         ("url", url),
+        *match_params,
         ("from", _yyyymmdd(start_date)),
         ("to", _yyyymmdd(end_date)),
         ("output", "json"),
         ("filter", "statuscode:200"),
         ("filter", "mimetype:text/html"),
-        ("limit", str(limit)),
-        ("fl", "timestamp,original"),
     ]
+    if match_params:
+        params.append(("collapse", "urlkey"))
+    params.extend((("limit", str(limit)), ("fl", "timestamp,original")))
     return f"{CDX_ENDPOINT}?{urlencode(params)}"
 
 

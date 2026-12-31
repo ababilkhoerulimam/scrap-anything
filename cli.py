@@ -544,55 +544,44 @@ def main():
         from requests import RequestException
         from processors.wayback import run_wayback_discovery
 
+        archive_errors = (ValueError, OSError, RequestException)
         if args.archive_action == "wayback":
-            try:
-                print(json.dumps(run_wayback_discovery(args), indent=2))
-            except (ValueError, OSError, RequestException) as exc:
-                parser.exit(1, f"Wayback discovery failed: {exc}\n")
+            run_archive = run_wayback_discovery
+            failure = "Wayback discovery failed"
         elif args.archive_action == "discover":
-            from scripts.historical_discovery import run_discovery
+            from scripts.historical_discovery import run_discovery as run_archive
 
-            try:
-                print(json.dumps(run_discovery(args), indent=2))
-            except (ValueError, OSError, RequestException) as exc:
-                parser.exit(1, f"Historical archive discovery failed: {exc}\n")
+            failure = "Historical archive discovery failed"
         elif args.archive_action == "verify":
-            from scripts.historical_verification import run_verification
+            from scripts.historical_verification import run_verification as run_archive
 
-            try:
-                print(json.dumps(run_verification(args), indent=2))
-            except (ValueError, OSError, RequestException) as exc:
-                parser.exit(1, f"Historical archive verification failed: {exc}\n")
+            failure = "Historical archive verification failed"
         elif args.archive_action == "kompas-editions":
-            from scripts.kompas_editions import run_kompas_editions
+            from scripts.kompas_editions import run_kompas_editions as run_archive
 
-            try:
-                print(json.dumps(run_kompas_editions(args), indent=2))
-            except (ValueError, OSError, RequestException) as exc:
-                parser.exit(1, f"Kompas edition discovery failed: {exc}\n")
+            failure = "Kompas edition discovery failed"
         elif args.archive_action == "edition-coverage":
-            from scripts.edition_coverage import run_edition_coverage
+            from scripts.edition_coverage import run_edition_coverage as run_archive
 
-            try:
-                print(json.dumps(run_edition_coverage(args), indent=2))
-            except (ValueError, OSError, RequestException, KeyError) as exc:
-                parser.exit(1, f"Edition coverage failed: {exc}\n")
+            failure = "Edition coverage failed"
+            archive_errors += (KeyError,)
         elif args.archive_action == "solopos-years":
-            from scripts.solopos_archive import run_solopos_archive
+            from scripts.solopos_archive import run_solopos_archive as run_archive
 
-            try:
-                print(json.dumps(run_solopos_archive(args), indent=2))
-            except (ValueError, OSError, RequestException) as exc:
-                parser.exit(1, f"Solopos catalog discovery failed: {exc}\n")
+            failure = "Solopos catalog discovery failed"
         elif args.archive_action == "pdf-edition":
-            from scripts.pdf_editions import run_pdf_edition
+            from scripts.pdf_editions import run_pdf_edition as run_archive
 
-            try:
-                print(json.dumps(run_pdf_edition(args), indent=2))
-            except (ValueError, OSError, RuntimeError) as exc:
-                parser.exit(1, f"PDF edition extraction failed: {exc}\n")
+            failure = "PDF edition extraction failed"
+            archive_errors = (ValueError, OSError, RuntimeError)
         else:
             archive_parser.print_help()
+            return
+
+        try:
+            print(json.dumps(run_archive(args), indent=2))
+        except archive_errors as exc:
+            parser.exit(1, f"{failure}: {exc}\n")
 
     else:
         parser.print_help()
