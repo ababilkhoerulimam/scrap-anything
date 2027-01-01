@@ -1,5 +1,7 @@
 """Google News RSS query builder, parser, link resolver, and search filter."""
 
+import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -39,6 +41,97 @@ BATCHEXECUTE_BODY = (
 
 
 class GoogleNewsTests(unittest.TestCase):
+    def test_recent_feed_cache_expires(self):
+        from datetime import date
+
+        day = date.today().isoformat()
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            google_news.default_http_client, "fetch", return_value=(200, b"<rss><channel/></rss>", {}),
+        ) as fetch:
+            cache = Path(folder)
+            args = (["detik.com"], ["Prabowo"], day, day)
+            google_news.search_google_news(*args, cache_dir=cache)
+            cached = next(cache.glob("*.xml"))
+            os.utime(cached, (0, 0))
+            google_news.search_google_news(*args, cache_dir=cache)
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_feed_rate_limit_stops_next_query_and_honors_http_date(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            google_news.default_http_client, "fetch",
+            return_value=(429, b"", {"retry-after": "Thu, 01 Jan 1970 00:03:20 GMT"}),
+        ) as fetch, patch.object(google_news, "time", return_value=100):
+            state = google_news.NewsSearchState(Path(folder))
+            results = google_news.search_google_news(["detik.com"], ["one", "two"], "2024-10-20", "2024-10-20",
+                                                    state=state)
+            self.assertEqual(results, [])
+            fetch.assert_called_once()
+            report = state.report()["detik.com"]
+            self.assertEqual(report["feed_rate_limited"], 1)
+            self.assertEqual(report["feeds_deferred"], 1)
+            self.assertEqual(report["retry_after_seconds"], 100)
+
+    def test_rate_limit_defers_pending_links_and_resume_reuses_resolved_urls(self):
+        from datetime import date
+
+        redirects = []
+        rpc_responses = iter([
+            (200, BATCHEXECUTE_BODY, {}),
+            (429, b"", {"Retry-After": "120"}),
+            (200, BATCHEXECUTE_BODY, {}),
+        ])
+
+        def fetch(url, **kwargs):
+            if "/rss/search" in url:
+                return 200, RSS_BODY, {}
+            if url == google_news.BATCHEXECUTE_URL:
+                self.assertEqual(kwargs["max_retries"], 0)
+                return next(rpc_responses)
+            redirects.append(url)
+            return 200, b'<div data-n-a-sg="sig" data-n-a-ts="123"></div>', {}
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            google_news.default_http_client, "fetch", side_effect=fetch
+        ), patch.object(google_news, "time") as clock:
+            cache = Path(folder)
+            inputs = (["detik.com"], ["Prabowo"], str(date(2024, 10, 20)), "2024-10-20")
+            clock.return_value = 100
+            first = google_news.NewsSearchState(cache)
+            self.assertEqual(len(google_news.search_google_news(*inputs, state=first, resolve_workers=1)), 1)
+            self.assertEqual(first.report()["detik.com"]["resolve_rate_limited"], 1)
+            self.assertEqual(first.report()["detik.com"]["retry_after_seconds"], 120)
+            self.assertEqual(len(redirects), 2)
+
+            clock.return_value = 110
+            paused = google_news.NewsSearchState(cache)
+            self.assertEqual(len(google_news.search_google_news(*inputs, state=paused, resolve_workers=1)), 1)
+            self.assertEqual(paused.report()["detik.com"]["resolve_deferred"], 1)
+            self.assertEqual(len(redirects), 2)
+
+            clock.return_value = 220
+            resumed = google_news.NewsSearchState(cache)
+            self.assertEqual(len(google_news.search_google_news(*inputs, state=resumed, resolve_workers=1)), 2)
+            self.assertEqual(resumed.report()["detik.com"]["resolution_cache_hits"], 1)
+            self.assertEqual(len(redirects), 3)
+
+    def test_cache_ignores_bad_rss_on_disk_and_from_http(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder)
+            url = google_news.rss_url(google_news.build_rss_query("Prabowo", "detik.com", "2024-10-20", "2024-10-20"))
+            cached = cache / (hashlib.sha256(url.encode()).hexdigest() + ".xml")
+            cached.write_bytes(b"<rss><channel>")
+            with patch.object(google_news.default_http_client, "fetch", side_effect=[
+                (200, b"<html><body>Temporary error</body></html>", {}),
+                (200, RSS_BODY, {}),
+            ]) as fetch, patch.object(google_news, "resolve_link", return_value="https://detik.com/berita/valid"):
+                search_args = (["detik.com"], ["Prabowo"], "2024-10-20", "2024-10-20")
+                self.assertEqual(google_news.search_google_news(*search_args, cache_dir=cache), [])
+                self.assertEqual(cached.read_bytes(), b"<rss><channel>")
+                self.assertTrue(google_news.search_google_news(*search_args, cache_dir=cache))
+                self.assertTrue(google_news.search_google_news(*search_args, cache_dir=cache))
+            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(cached.read_bytes(), RSS_BODY)
+
     def test_build_query_is_domain_specific_and_covers_end_date(self):
         query = google_news.build_rss_query("Prabowo", "detik.com", "2024-10-20", "2024-10-31")
         self.assertEqual(query, "site:detik.com Prabowo after:2024-10-20 before:2024-11-01")
@@ -77,10 +170,10 @@ class GoogleNewsTests(unittest.TestCase):
         self.assertIsNone(google_news._extract_resolved_url("not json"))
 
     def test_search_filters_by_source_domain_and_skips_listing_pages(self):
-        def fake_fetch(url, timeout=12.0, use_jitter=False):
+        def fake_fetch(url, **kwargs):
             return 200, RSS_BODY, {}
 
-        def fake_resolve(link, timeout=12.0):
+        def fake_resolve(link, **kwargs):
             if "CBMiAAA" in link:
                 return "https://news.detik.com/berita/d-1/prabowo"
             return "https://www.detik.com/tag/prabowo"
@@ -95,11 +188,11 @@ class GoogleNewsTests(unittest.TestCase):
     def test_search_reuses_rss_cache_across_runs(self):
         rss_calls = []
 
-        def fake_fetch(url, timeout=12.0, use_jitter=False):
+        def fake_fetch(url, **kwargs):
             rss_calls.append(url)
             return 200, RSS_BODY, {}
 
-        def fake_resolve(link, timeout=12.0):
+        def fake_resolve(link, **kwargs):
             if "CBMiAAA" in link:
                 return "https://news.detik.com/berita/d-1/prabowo"
             return "https://www.detik.com/tag/prabowo"

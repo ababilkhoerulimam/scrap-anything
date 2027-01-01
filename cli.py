@@ -14,6 +14,7 @@ import sys
 
 from doctor import run_doctor, format_doctor_report
 from channels import get_channel
+from processors.google_news import DEFAULT_RSS_CACHE
 
 
 LEGACY_COMMANDS = {
@@ -153,10 +154,10 @@ def main():
     t_backfill.add_argument("--portal", action="append", help="Portal domain. Repeat to select several.")
     t_backfill.add_argument("--archive-pages", type=int, default=None, help="Max archive index pages per portal-day (default: registry max_pages)")
     t_backfill.add_argument("--archive-query", action="append", default=[], help="Additional archive headline term. Repeat to add more.")
-    t_backfill.add_argument("--no-archive", action="store_true", help="Skip dated portal indexes")
+    t_backfill.add_argument("--no-archive", action="store_true", help="Skip automatic registry discovery; keep explicit queries and imports")
     t_backfill.add_argument("--query", action="append", default=[], help="Google News RSS search term. Repeat to add more.")
     t_backfill.add_argument("--query-period", default="quarter", choices=["month", "quarter", "year", "all"], help="Shard Google News queries to avoid the 100-hit cap (default: quarter)")
-    t_backfill.add_argument("--rss-cache-dir", type=Path, default=None, help="Cache Google News RSS responses in this directory")
+    t_backfill.add_argument("--rss-cache-dir", type=Path, default=DEFAULT_RSS_CACHE, help="Persist RSS feeds, resolved URLs and cooldowns here")
     t_backfill.add_argument("--search-results", type=Path, help="Import candidate JSONL with url and queries fields")
     t_backfill.add_argument("--wayback-only", action="store_true", help="Read Wayback captures from --search-results instead of contacting live publishers")
     t_backfill.add_argument("--workers", type=int, default=6)
@@ -202,7 +203,7 @@ def main():
     discover.add_argument("--index-pages", type=int, default=2, help="Max pages per sampled index day")
     discover.add_argument("--query", action="append", default=[], help="Optional Google News RSS term. Repeat for more terms.")
     discover.add_argument("--search-period", choices=["month", "quarter", "year"], default="year")
-    discover.add_argument("--rss-cache-dir", type=Path, default=None, help="Cache Google News RSS responses in this directory")
+    discover.add_argument("--rss-cache-dir", type=Path, default=DEFAULT_RSS_CACHE, help="Persist RSS feeds, resolved URLs and cooldowns here")
     discover.add_argument("--wayback-limit", type=int, default=0, help="Max exact-URL CDX lookups per portal")
     discover.add_argument("--capture-start", type=date.fromisoformat, help="CDX start date (defaults to publication start)")
     discover.add_argument("--capture-end", type=date.fromisoformat, help="CDX end date (defaults to today)")

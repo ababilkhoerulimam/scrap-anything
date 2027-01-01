@@ -16,6 +16,37 @@ def _json_body(payload):
 
 
 class WordPressDiscoveryTests(TestCase):
+    def test_stops_when_full_wordpress_page_repeats(self):
+        pages = []
+
+        def fetcher(url):
+            if url.endswith("/wp-json/"):
+                return 200, _json_body({"routes": {"/wp/v2/posts": {}}}), {}
+            page = parse_qs(urlsplit(url).query)["page"][0]
+            pages.append(page)
+            if page == "3":
+                return 400, b"", {}
+            return 200, _json_body([{"link": "https://news.example/berita/1"}]), {}
+
+        self.assertEqual(len(sources.discover_wordpress(
+            "news.example", date(2025, 1, 1), date(2025, 1, 31), per_page=1, fetcher=fetcher,
+        )), 1)
+        self.assertEqual(pages, ["1", "2"])
+
+    def test_candidate_limit_stops_fetching_wordpress_pages(self):
+        calls = []
+
+        def fetcher(url):
+            calls.append(url)
+            if url.endswith("/wp-json/"):
+                return 200, _json_body({"routes": {"/wp/v2/posts": {}}}), {}
+            return 200, _json_body([{"link": "https://news.example/berita/1"}]), {}
+
+        items = sources.discover_wordpress("news.example", date(2025, 1, 1), date(2025, 2, 1),
+                                           per_page=1, max_candidates=1, fetcher=fetcher)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(len(calls), 2)
+
     def test_enumerates_every_page_per_month(self):
         base = "https://news.example/wp-json/"
         calls = []
@@ -77,6 +108,18 @@ class WordPressDiscoveryTests(TestCase):
 
 
 class SitemapDiscoveryTests(TestCase):
+    def test_truncated_gzip_does_not_stop_next_sitemap(self):
+        def fetcher(url):
+            if url.endswith("/sitemap.xml"):
+                return 200, compress(b"<urlset/>")[:-4], {}
+            if url.endswith("/sitemap_index.xml"):
+                return 200, b"<urlset><url><loc>https://news.example/berita/1</loc></url></urlset>", {}
+            return 404, b"", {}
+
+        items = sources.discover_sitemap("news.example", date(2025, 1, 1), date(2025, 1, 31),
+                                         max_sitemaps=2, fetcher=fetcher)
+        self.assertEqual([item["url"] for item in items], ["https://news.example/berita/1"])
+
     def test_follows_index_prioritizes_year_and_filters_range(self):
         index = "https://news.example/sitemap_index.xml"
         old_child = "https://news.example/sitemap-2020.xml"

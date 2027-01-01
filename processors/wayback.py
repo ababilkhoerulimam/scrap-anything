@@ -233,11 +233,18 @@ def run_wayback_discovery(args) -> Dict[str, Any]:
     if not domains or any(not re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", d) for d in domains):
         raise ValueError("Provide valid portal domains")
     registry = load_archive_registry()
+    disabled = [domain for domain in domains if domain in registry and not registry[domain].allows_discovery]
+    if disabled:
+        raise ValueError(f"Portal discovery is disabled for {', '.join(disabled)}")
     if args.regex:
         pattern = re.compile(args.regex, re.I)
         patterns = {domain: pattern for domain in domains}
     else:
-        patterns = {domain: registry[domain].article_regex for domain in domains if domain in registry}
+        patterns = {domain: registry[domain].article_regex for domain in domains
+                    if domain in registry and registry[domain].article_regex.pattern}
+        missing = [domain for domain in domains if domain not in patterns]
+        if missing:
+            raise ValueError(f"No article regex for {', '.join(missing)}; pass --regex or use --urls-file")
     items, by_portal = discover_wayback(
         domains, start, end, patterns, limit=args.limit, delay=args.delay,
     )

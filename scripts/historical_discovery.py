@@ -24,15 +24,15 @@ import requests
 from processors.archive_registry import load_archive_registry
 from processors.date_meta import parse_published_date
 from processors.dedup import url_key
-from processors.discovery_sources import discover_for_spec
-from processors.google_news import search_google_news
+from processors.discovery_sources import discover_for_spec, discover_wordpress
+from processors.google_news import NewsSearchState, search_google_news
 from processors.url_filters import is_listing_url
 from processors.wayback import discover_wayback_exact, parse_capture_timestamp, replay_capture, replay_url
 from scripts.topic_backfill import BROWSER_HEADERS, allowed_url, archive_links, extract_article
 
 
 CATALOG = Path(__file__).resolve().parent.parent / "config" / "portals_catalog.json"
-CHECKPOINT_VERSION = 1
+CHECKPOINT_VERSION = 3
 SITEMAP_PATHS = ("/sitemap.xml", "/sitemap_index.xml", "/wp-sitemap.xml", "/news-sitemap.xml")
 MAX_BYTES = 8 * 1024 * 1024
 ARTICLE_DATE = re.compile(r"/((?:19|20)\d{2})[/-](\d{2})[/-](\d{2})(?:/|$)")
@@ -128,6 +128,12 @@ class PublicPages:
             raise requests.HTTPError("Index page unavailable")
         return response
 
+    def source_fetch(self, url):
+        response = self.get(url)
+        if response is None:
+            return 0, b"", {}
+        return response.status_code, response.content, response.headers
+
 
 def date_hint(url, domain):
     """Date embedded in a URL, used for discovery and sampling only."""
@@ -168,6 +174,7 @@ def sitemap_candidates(client, args, counts):
     _, robots = client.robots(homepage)
     queue = deque(dict.fromkeys([*(robots.site_maps() or []), *(homepage + path for path in SITEMAP_PATHS)]))
     seen = set()
+    seen_articles = set()
     while queue and len(seen) < args.max_sitemaps:
         url = queue.popleft()
         if url in seen or not allowed_url(url, (client.domain,)):
@@ -194,7 +201,10 @@ def sitemap_candidates(client, args, counts):
             stamp = parse_published_date(node.findtext(".//{*}publication_date"))
             hint = stamp.date() if stamp else date_hint(loc, client.domain)
             if hint is None or args.start_date <= hint <= args.end_date:
-                yield loc, f"sitemap:{response.url}", hint
+                key = url_key(loc)
+                if key not in seen_articles:
+                    seen_articles.add(key)
+                    yield loc, f"sitemap:{response.url}", hint
         # Reserve remaining requests for children likely to cover the target years.
         children.sort(key=lambda child: not any(
             str(year) in urlsplit(child).path for year in range(args.start_date.year, args.end_date.year + 1)
@@ -287,7 +297,7 @@ def publication_period(year):
     return "2020_or_later"
 
 
-def discover_portal(domain, spec, seeds, args, cdx_lock):
+def discover_portal(domain, spec, seeds, args, cdx_lock, news_state=None):
     candidates = {}
     editions = {}
     counts = Counter()
@@ -304,27 +314,43 @@ def discover_portal(domain, spec, seeds, args, cdx_lock):
         if parse_capture_timestamp(capture):
             row["wayback_timestamp"] = min(capture, row.get("wayback_timestamp", capture))
 
+    for item in seeds:
+        hint = parse_published_date(item.get("date_hint"))
+        add(item["url"], item["queries"], hint.date() if hint else date_hint(item["url"], domain),
+            capture=item.get("wayback_timestamp"))
+    if spec and not spec.allows_discovery:
+        return {"domain": domain, "candidates": list(candidates.values()), "requests": {},
+                "fetch_failures": {}, "verification": {}, "verified": [], "editions": []}
+
+    full = getattr(args, "full", False)
+    limit = None if full else args.candidate_limit
+    mode = spec.discovery_mode if spec else None
     with requests.Session() as session:
         session.headers.update(BROWSER_HEADERS)
         client = PublicPages(domain, session)
-        for item in seeds:
-            hint = parse_published_date(item.get("date_hint"))
-            add(item["url"], item["queries"], hint.date() if hint else date_hint(item["url"], domain),
-                capture=item.get("wayback_timestamp"))
-        if spec and spec.enabled and spec.discovery_mode in {"wordpress", "sitemap"}:
-            limit = None if getattr(args, "full", False) else args.candidate_limit
-            discovered = discover_for_spec(spec, args.start_date, args.end_date)
-            counts[f"{spec.discovery_mode}_requested"] += 1
-            counts[f"{spec.discovery_mode}_candidates"] += len(discovered)
-            for item in islice(discovered, limit):
+        if mode in {"wordpress", "sitemap"}:
+            discovered = discover_for_spec(spec, args.start_date, args.end_date, fetcher=client.source_fetch,
+                                           max_candidates=limit, max_sitemaps=args.max_sitemaps)
+            counts[f"{mode}_requested"] += 1
+            counts[f"{mode}_candidates"] += len(discovered)
+            for item in discovered:
                 hint = parse_published_date(item.get("date_hint"))
                 add(item["url"], tuple(item["queries"]), hint.date() if hint else None)
-        for url, origin, hint in islice(sitemap_candidates(client, args, counts), args.candidate_limit):
-            add(url, (origin,), hint)
-        if args.wordpress:
-            for url, origin, hint in islice(wordpress_candidates(client, args, counts), args.candidate_limit):
+        if mode != "sitemap":
+            for url, origin, hint in islice(sitemap_candidates(client, args, counts), limit):
                 add(url, (origin,), hint)
-        if spec and spec.enabled and spec.template_url and args.index_step:
+        if args.wordpress and mode != "wordpress":
+            if full:
+                items = discover_wordpress(domain, args.start_date, args.end_date, fetcher=client.source_fetch)
+                counts["wordpress_requested"] += 1
+                counts["wordpress_candidates"] += len(items)
+                for item in items:
+                    hint = parse_published_date(item.get("date_hint"))
+                    add(item["url"], item["queries"], hint.date() if hint else None)
+            else:
+                for url, origin, hint in islice(wordpress_candidates(client, args, counts), limit):
+                    add(url, (origin,), hint)
+        if spec and spec.template_url and args.index_step:
             day = max(args.start_date, date(spec.earliest_year or args.start_date.year, 1, 1))
             while day <= args.end_date:
                 links, pages = archive_links(
@@ -352,11 +378,12 @@ def discover_portal(domain, spec, seeds, args, cdx_lock):
                         "url": link, "title": anchor.get_text(" ", strip=True), "catalog_url": response.url,
                     })
         if args.query:
+            news_state = news_state if news_state is not None else NewsSearchState(getattr(args, "rss_cache_dir", None))
             for start, end in windows(args.start_date, args.end_date, args.search_period):
                 counts["search_windows_requested"] += 1
                 for item in search_google_news(
                     (domain,), args.query, str(start), str(end),
-                    cache_dir=getattr(args, "rss_cache_dir", None),
+                    state=news_state,
                 ):
                     add(item["url"], (item["provenance"],), date_hint(item["url"], domain))
         if args.wayback_limit:
@@ -404,7 +431,7 @@ def discover_portal(domain, spec, seeds, args, cdx_lock):
 
     return {"domain": domain, "candidates": list(candidates.values()), "requests": dict(counts),
             "fetch_failures": dict(client.failures), "verification": dict(statuses), "verified": verified,
-            "editions": list(editions.values())}
+            "editions": list(editions.values()), "google_news": news_state.report().get(domain, {}) if news_state else {}}
 
 
 def atomic_lines(path, lines):
@@ -457,13 +484,16 @@ def run_discovery(args):
         ):
             raise ValueError("Seeds must have a URL and a list of query strings")
     cdx_lock = Lock()
+    news_state = NewsSearchState(getattr(args, "rss_cache_dir", None)) if getattr(args, "query", None) else None
 
     def run_portal(domain):
         shard = directory / f"{domain}.json"
         if args.resume and shard.exists():
-            return json.loads(shard.read_text(encoding="utf-8"))
+            saved = json.loads(shard.read_text(encoding="utf-8"))
+            if saved.get("google_news", {}).get("status") not in {"partial", "failed", "rate_limited"}:
+                return saved
         seeds = (row for row in seed_items if allowed_url(row["url"], (domain,)))
-        result = discover_portal(domain, registry.get(domain), seeds, args, cdx_lock)
+        result = discover_portal(domain, registry.get(domain), seeds, args, cdx_lock, news_state)
         atomic_lines(shard, (json.dumps(result, ensure_ascii=False),))
         return result
 

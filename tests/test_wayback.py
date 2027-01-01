@@ -15,6 +15,26 @@ def _rows(*pairs):
 
 
 class WaybackTests(TestCase):
+    def test_implicit_portal_mode_requires_nonempty_regex(self):
+        with TemporaryDirectory() as folder:
+            args = SimpleNamespace(portal=["antaranews.com"], start_date=date(2007, 1, 1),
+                                   end_date=date(2007, 12, 31), regex=None, limit=100, delay=0,
+                                   out=Path(folder) / "wayback.jsonl")
+            with patch.object(wayback.default_http_client, "fetch", return_value=(200, b"[]", {})) as fetch:
+                with self.assertRaisesRegex(ValueError, "article regex"):
+                    wayback.run_wayback_discovery(args)
+            fetch.assert_not_called()
+
+    def test_disabled_portal_cannot_run_wildcard_discovery(self):
+        with TemporaryDirectory() as folder:
+            args = SimpleNamespace(portal=["tempo.co"], start_date=date(2007, 1, 1),
+                                   end_date=date(2007, 12, 31), regex="/berita/", limit=100, delay=0,
+                                   out=Path(folder) / "wayback.jsonl")
+            with patch.object(wayback.default_http_client, "fetch", return_value=(200, b"[]", {})) as fetch:
+                with self.assertRaisesRegex(ValueError, "disabled"):
+                    wayback.run_wayback_discovery(args)
+            fetch.assert_not_called()
+
     def test_parse_cdx_skips_header_and_bad_rows(self):
         body = json.dumps([
             ["timestamp", "original"],

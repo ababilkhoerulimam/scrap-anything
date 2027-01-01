@@ -1,6 +1,7 @@
 from collections import Counter
 from datetime import date
 from gzip import compress
+from threading import Lock
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -9,9 +10,34 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 
 from scripts import historical_discovery as discovery
+from processors.archive_registry import load_archive_registry
 
 
 class HistoricalDiscoveryTests(TestCase):
+    def _args(self, **overrides):
+        options = dict(start_date=date(2025, 1, 1), end_date=date(2025, 1, 31), max_sitemaps=3,
+                       candidate_limit=1, full=False, wordpress=False, index_step=0, index_pages=1,
+                       edition_page=[], query=[], search_period="year", wayback_limit=0, verify=0, related=0)
+        return SimpleNamespace(**{**options, **overrides})
+
+    def test_full_generic_sitemap_ignores_candidate_limit(self):
+        items = [("https://news.example/one", "sitemap:source", None),
+                 ("https://news.example/two", "sitemap:source", None)]
+        with patch.object(discovery, "sitemap_candidates", return_value=iter(items)):
+            report = discovery.discover_portal("news.example", None, [], self._args(full=True), Lock())
+        self.assertEqual(len(report["candidates"]), 2)
+
+    def test_disabled_portal_keeps_imported_seeds_without_network_discovery(self):
+        spec = load_archive_registry()["tempo.co"]
+        seed = {"url": "https://tempo.co/berita/lama", "queries": ["local"]}
+        with patch.object(discovery, "sitemap_candidates", return_value=[]) as sitemap, patch.object(
+            discovery, "search_google_news", return_value=[]
+        ) as rss:
+            report = discovery.discover_portal("tempo.co", spec, [seed], self._args(query=["news"]), Lock())
+        sitemap.assert_not_called()
+        rss.assert_not_called()
+        self.assertEqual(report["candidates"], [seed])
+
     def test_nested_sitemap_does_not_confuse_lastmod_with_publication(self):
         url = "https://news.example/sitemap.xml"
         child = "https://news.example/issues-1999.xml.gz"

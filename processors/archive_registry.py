@@ -64,6 +64,10 @@ class ArchiveSpec:
     rate_limit_rps: float = 0.0
     enabled: bool = True
 
+    @property
+    def allows_discovery(self) -> bool:
+        return self.enabled and self.discovery_mode != "manual"
+
     def page_url(self, day: date, page: int) -> str:
         return self.template_url.format(day=day, page=page)
 
@@ -128,10 +132,11 @@ def load_archive_registry(path: Optional[Path] = None) -> Dict[str, ArchiveSpec]
         if method == "POST" and not form_template:
             logger.warning("archive registry entry skipped domain=%s err=form_template", domain)
             continue
+        page_default = {"wordpress": 100, "sitemap": 200}.get(discovery_mode, 1)
         try:
-            max_pages = max(1, int(entry.get("max_pages", 1)))
+            max_pages = max(1, int(entry.get("max_pages", page_default)))
         except (TypeError, ValueError):
-            max_pages = 1
+            max_pages = page_default
         try:
             rate_limit_rps = max(0.0, float(entry.get("rate_limit_rps", 0.0)))
         except (TypeError, ValueError):

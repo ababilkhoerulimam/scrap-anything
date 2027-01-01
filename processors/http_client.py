@@ -273,7 +273,7 @@ class ResilientHttpClient:
                         self.mark_proxy_failed(current_proxy)
                     last_error = he
                     continue
-                return he.code, b"", {}
+                return he.code, b"", dict(he.headers.items()) if he.headers else {}
 
             except Exception as e:
                 if current_proxy and is_proxy_error(e):

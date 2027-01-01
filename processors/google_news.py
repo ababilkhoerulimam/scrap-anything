@@ -9,14 +9,21 @@ the article id back. Resolution failures skip the item instead of aborting.
 from __future__ import annotations
 
 from calendar import monthrange
+from collections import Counter, defaultdict
+from contextlib import closing
 import hashlib
 import json
 import logging
+from math import ceil
 import re
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from threading import Lock
+from time import time
 from typing import Dict, List, Optional, Sequence
 from urllib.parse import quote, urlsplit
 import xml.etree.ElementTree as ET
@@ -31,6 +38,98 @@ RSS_SEARCH_URL = "https://news.google.com/rss/search"
 BATCHEXECUTE_URL = "https://news.google.com/_/DotsSplashUi/data/batchexecute"
 _SIG_RE = re.compile(r'data-n-a-sg="([^"]+)"')
 _TS_RE = re.compile(r'data-n-a-ts="([^"]+)"')
+DEFAULT_RSS_CACHE = Path("data/state/google_news")
+DEFAULT_RETRY_DELAY = 60
+RECENT_FEED_MAX_AGE = 15 * 60
+
+
+def _retry_deadline(headers, now):
+    raw = next((str(value).strip() for key, value in headers.items() if key.lower() == "retry-after"), "")
+    if raw.isascii() and raw.isdigit() and len(raw) <= 10:
+        return now + max(1, int(raw))
+    if raw:
+        try:
+            stamp = parsedate_to_datetime(raw)
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            return max(now + 1, stamp.timestamp())
+        except (TypeError, ValueError, OverflowError, OSError):
+            pass
+    return now + DEFAULT_RETRY_DELAY
+
+
+class NewsSearchState:
+    """Shares per-run counts and persists successful resolutions and Google cooldowns."""
+
+    def __init__(self, cache_dir=None):
+        self.cache_dir = Path(cache_dir) if cache_dir is not None else None
+        self.database = self.cache_dir / "resolutions.sqlite3" if self.cache_dir is not None else None
+        self._lock = Lock()
+        self._stats = defaultdict(Counter)
+        self._resolved = {}
+        self._retry_at = 0.0
+        if self.database is not None:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            with closing(sqlite3.connect(self.database)) as db, db:
+                db.execute("CREATE TABLE IF NOT EXISTS links (source TEXT PRIMARY KEY, publisher TEXT NOT NULL)")
+                db.execute("CREATE TABLE IF NOT EXISTS rate_limit (id INTEGER PRIMARY KEY, retry_at REAL NOT NULL)")
+
+    def count(self, domain, metric, amount=1):
+        with self._lock:
+            self._stats[domain][metric] += amount
+
+    def retry_after(self):
+        with self._lock:
+            if self.database is not None:
+                with closing(sqlite3.connect(self.database)) as db:
+                    row = db.execute("SELECT retry_at FROM rate_limit WHERE id = 1").fetchone()
+                if row:
+                    self._retry_at = max(self._retry_at, row[0])
+            return max(0, ceil(self._retry_at - time()))
+
+    def defer(self, headers):
+        with self._lock:
+            self._retry_at = max(self._retry_at, _retry_deadline(headers, time()))
+            if self.database is not None:
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    db.execute("INSERT INTO rate_limit VALUES (1, ?) ON CONFLICT(id) "
+                               "DO UPDATE SET retry_at = max(rate_limit.retry_at, excluded.retry_at)",
+                               (self._retry_at,))
+
+    def cached_url(self, link):
+        with self._lock:
+            if link in self._resolved:
+                return self._resolved[link]
+            if self.database is not None:
+                with closing(sqlite3.connect(self.database)) as db:
+                    row = db.execute("SELECT publisher FROM links WHERE source = ?", (link,)).fetchone()
+                if row:
+                    self._resolved[link] = row[0]
+                    return row[0]
+        return None
+
+    def save_url(self, link, url):
+        with self._lock:
+            self._resolved[link] = url
+            if self.database is not None:
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    db.execute("INSERT OR REPLACE INTO links VALUES (?, ?)", (link, url))
+
+    def report(self):
+        retry_after = self.retry_after()
+        with self._lock:
+            domains = {domain: dict(stats) for domain, stats in sorted(self._stats.items())}
+        for stats in domains.values():
+            for key in ("feeds_requested", "rss_items", "unique_links", "resolve_attempted", "resolved_urls",
+                        "resolution_cache_hits", "resolve_rate_limited", "resolve_deferred", "candidates"):
+                stats.setdefault(key, 0)
+            if any(stats.get(key) for key in ("feed_rate_limited", "feeds_deferred", "resolve_rate_limited", "resolve_deferred")):
+                stats.update(status="rate_limited", retry_after_seconds=retry_after)
+            elif stats.get("feed_failed") or stats.get("resolve_failed"):
+                stats["status"] = "partial" if stats.get("candidates") else "failed"
+            else:
+                stats["status"] = "complete" if stats.get("candidates") else "no_results"
+        return domains
 
 
 def build_rss_query(term: str, domain: str, start_date: str, end_date: str) -> str:
@@ -70,12 +169,19 @@ def rss_url(query: str) -> str:
 
 def parse_rss(body: bytes) -> List[Dict[str, str]]:
     """Extracts {title, link, source_url, published_date} from a Google News feed."""
+    return _parse_feed(body) or []
+
+
+def _parse_feed(body: bytes) -> Optional[List[Dict[str, str]]]:
     try:
         root = ET.fromstring(body)
     except ET.ParseError:
-        return []
+        return None
+    channel = root.find("channel") if root.tag == "rss" else None
+    if channel is None:
+        return None
     items: List[Dict[str, str]] = []
-    for item in root.iter("item"):
+    for item in channel.findall("item"):
         link = (item.findtext("link") or "").strip()
         if not link:
             continue
@@ -124,15 +230,22 @@ def _extract_resolved_url(text: str) -> Optional[str]:
     return None
 
 
-def resolve_link(link: str, timeout: float = 12.0) -> Optional[str]:
+def resolve_link(link: str, timeout: float = 12.0, *, on_rate_limit=None, can_request=None) -> Optional[str]:
     """Turns a news.google.com/rss/articles link into the publisher article URL."""
-    if "/articles/" not in link:
-        return None
     try:
-        status, body, _ = default_http_client.fetch(link, timeout=timeout, use_jitter=False)
+        parts = urlsplit(link)
+    except ValueError:
+        return None
+    if parts.scheme != "https" or parts.netloc.lower() != "news.google.com" or "/articles/" not in parts.path:
+        return None
+    retry_options = {"max_retries": 0} if on_rate_limit else {}
+    try:
+        status, body, headers = default_http_client.fetch(link, timeout=timeout, use_jitter=False, **retry_options)
     except Exception as exc:
         logger.debug("google news article fetch failed: %s", exc)
         return None
+    if status == 429 and on_rate_limit:
+        on_rate_limit(headers)
     if status != 200 or not body:
         return None
     page = body.decode("utf-8", "replace")
@@ -140,7 +253,7 @@ def resolve_link(link: str, timeout: float = 12.0) -> Optional[str]:
     ts = _TS_RE.search(page)
     if not sig or not ts:
         return None
-    article_id = link.split("/articles/", 1)[1].split("?", 1)[0]
+    article_id = parts.path.split("/articles/", 1)[1]
     request = [
         "garturlreq",
         [["X", "X", ["X", "X"], None, None, 1, 1, "US:en", None, 1, None, None, None, None, None, 0, 1],
@@ -150,33 +263,46 @@ def resolve_link(link: str, timeout: float = 12.0) -> Optional[str]:
         sig.group(1),
     ]
     payload = "f.req=" + quote(json.dumps([[["Fbv4je", json.dumps(request)]]]))
+    if can_request and not can_request():
+        return None
     try:
-        status, body, _ = default_http_client.fetch(
+        status, body, headers = default_http_client.fetch(
             BATCHEXECUTE_URL,
             data=payload.encode("utf-8"),
             headers={"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8"},
             timeout=timeout,
             use_jitter=False,
+            **retry_options,
         )
     except Exception as exc:
         logger.debug("google news resolve failed: %s", exc)
         return None
+    if status == 429 and on_rate_limit:
+        on_rate_limit(headers)
     if status != 200 or not body:
         return None
     return _extract_resolved_url(body.decode("utf-8", "replace"))
 
 
 def _host_allowed(url: str, domains: Sequence[str]) -> bool:
-    host = (urlsplit(url).hostname or "").lower()
-    return bool(host) and any(host == dom or host.endswith("." + dom) for dom in domains)
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    host = parts.hostname or ""
+    return parts.scheme in {"http", "https"} and bool(host) and any(
+        host == dom or host.endswith("." + dom) for dom in domains
+    )
 
 
-def _read_cached_rss(cache_dir: Optional[Path], url: str) -> Optional[bytes]:
+def _read_cached_rss(cache_dir: Optional[Path], url: str, max_age=None) -> Optional[bytes]:
     if cache_dir is None:
         return None
     path = Path(cache_dir) / (hashlib.sha256(url.encode()).hexdigest() + ".xml")
     try:
-        return path.read_bytes() if path.exists() else None
+        if max_age is not None and time() - path.stat().st_mtime >= max_age:
+            return None
+        return path.read_bytes()
     except OSError:
         return None
 
@@ -185,11 +311,21 @@ def _write_cached_rss(cache_dir: Optional[Path], url: str, body: bytes) -> None:
     if cache_dir is None or not body:
         return
     path = Path(cache_dir) / (hashlib.sha256(url.encode()).hexdigest() + ".xml")
+    temporary = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(body)
+        with NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+            temporary = Path(handle.name)
+            handle.write(body)
+        temporary.replace(path)
     except OSError as exc:
         logger.debug("google news cache write failed url=%s: %s", url, exc)
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError as exc:
+                logger.debug("google news cache cleanup failed path=%s: %s", temporary, exc)
 
 
 def search_google_news(
@@ -201,11 +337,15 @@ def search_google_news(
     timeout: float = 12.0,
     resolve_workers: int = 6,
     cache_dir: Optional[Path] = None,
+    state: Optional[NewsSearchState] = None,
 ) -> List[Dict[str, str]]:
     """Searches Google News RSS per domain and term, returning resolved candidates."""
     allowed = tuple(d.lower().strip().removeprefix("www.") for d in domains if d and d.strip())
     if not allowed:
         return []
+    state = state if state is not None else NewsSearchState(cache_dir)
+    cache_dir = state.cache_dir
+    recent = date.fromisoformat(end_date[:10]) >= date.today() - timedelta(days=2)
     pending: List[Dict[str, str]] = []
     seen_links = set()
     for domain in allowed:
@@ -214,20 +354,39 @@ def search_google_news(
             if not cleaned:
                 continue
             query = build_rss_query(cleaned, domain, start_date, end_date)
+            state.count(domain, "feeds_planned")
             url = rss_url(query)
-            body = _read_cached_rss(cache_dir, url)
-            status = 200 if body else None
-            if not body:
+            body = _read_cached_rss(cache_dir, url, RECENT_FEED_MAX_AGE if recent else None)
+            items = _parse_feed(body) if body else None
+            if items is not None:
+                state.count(domain, "feed_cache_hits")
+            else:
+                if state.retry_after():
+                    state.count(domain, "feeds_deferred")
+                    continue
+                state.count(domain, "feeds_requested")
                 try:
-                    status, body, _ = default_http_client.fetch(url, timeout=timeout, use_jitter=False)
+                    status, body, headers = default_http_client.fetch(
+                        url, timeout=timeout, use_jitter=False, max_retries=0,
+                    )
                 except Exception as exc:
                     logger.debug("google news rss failed query=%s: %s", query, exc)
+                    state.count(domain, "feed_failed")
+                    continue
+                if status == 429:
+                    state.count(domain, "feed_rate_limited")
+                    state.defer(headers or {})
                     continue
                 if status == 200 and body:
-                    _write_cached_rss(cache_dir, url, body)
-            if status != 200 or not body:
-                continue
-            for item in parse_rss(body)[:max_results_per_query]:
+                    items = _parse_feed(body)
+                    if items is not None:
+                        _write_cached_rss(cache_dir, url, body)
+                if items is None:
+                    state.count(domain, "feed_failed")
+                    continue
+            state.count(domain, "feeds_valid")
+            state.count(domain, "rss_items", len(items))
+            for item in items[:max_results_per_query]:
                 link = item["link"]
                 if link in seen_links:
                     continue
@@ -235,15 +394,57 @@ def search_google_news(
                     continue
                 seen_links.add(link)
                 item["provenance"] = query
+                item["query_domain"] = domain
                 pending.append(item)
+                state.count(domain, "unique_links")
     if not pending:
         return []
+    def resolve(item):
+        link, domain = item["link"], item["query_domain"]
+        url = state.cached_url(link)
+        if url:
+            state.count(domain, "resolution_cache_hits")
+            return url
+        if state.retry_after():
+            state.count(domain, "resolve_deferred")
+            return None
+        state.count(domain, "resolve_attempted")
+        deferred = False
+
+        def pause(headers):
+            nonlocal deferred
+            deferred = True
+            state.count(domain, "resolve_rate_limited")
+            state.defer(headers or {})
+
+        def can_request():
+            nonlocal deferred
+            if state.retry_after():
+                deferred = True
+                state.count(domain, "resolve_deferred")
+                return False
+            return True
+
+        url = resolve_link(link, timeout=timeout, on_rate_limit=pause, can_request=can_request)
+        if url:
+            state.count(domain, "resolved_urls")
+            if _host_allowed(url, allowed) and not is_listing_url(url):
+                state.save_url(link, url)
+        elif not deferred:
+            state.count(domain, "resolve_failed")
+        return url
+
     with ThreadPoolExecutor(max_workers=max(1, resolve_workers)) as pool:
-        resolved = list(pool.map(lambda item: resolve_link(item["link"], timeout=timeout), pending))
+        resolved = list(pool.map(resolve, pending))
     results: List[Dict[str, str]] = []
     for item, url in zip(pending, resolved):
-        if not url or is_listing_url(url) or not _host_allowed(url, allowed):
+        if not url:
             continue
+        domain = item["query_domain"]
+        if not _host_allowed(url, allowed) or is_listing_url(url):
+            state.count(domain, "resolved_url_rejected")
+            continue
+        state.count(domain, "candidates")
         results.append({
             "url": url,
             "title": item["title"],

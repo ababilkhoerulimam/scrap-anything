@@ -1,6 +1,6 @@
 """Historical news discovery for any configured topic."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -19,7 +19,7 @@ from processors.content_policy import MIN_BODY_CHARS
 from processors.date_meta import WIB, article_metadata
 from processors.dedup import content_key, url_key
 from processors.discovery_sources import discover_for_spec
-from processors.google_news import search_google_news, search_windows
+from processors.google_news import NewsSearchState, search_google_news, search_windows
 from processors.portal_catalog import resolve_topic_portals
 from processors.record_writer import build_topic_record
 from processors.report import write_report
@@ -77,7 +77,7 @@ def archive_jobs(domains, start, end, registry, pages=None):
         day = start + timedelta(days=offset)
         for domain in domains:
             spec = registry.get(domain)
-            if spec is None or not spec.template_url or not spec.enabled:
+            if spec is None or not spec.template_url or not spec.allows_discovery:
                 continue
             if spec.earliest_year and day.year < spec.earliest_year:
                 continue
@@ -120,10 +120,10 @@ def archive_links(job, keywords, fetcher=None):
     return collected, pages_fetched
 
 
-def search_links(domains, queries, start, end, period="quarter", cache_dir=None):
+def search_links(domains, queries, start, end, period="quarter", state=None):
     """Yields (url, provenance) from Google News RSS, sharded to avoid the 100-hit cap."""
     for window_start, window_end in search_windows(start, end, period):
-        results = search_google_news(domains, queries, window_start, window_end, cache_dir=cache_dir)
+        results = search_google_news(domains, queries, window_start, window_end, state=state)
         for item in results:
             yield item["url"], item["provenance"]
 
@@ -238,11 +238,14 @@ def run_backfill(args):
     archive_terms = terms + [term.strip() for term in args.archive_query if term.strip()]
     headline_match = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, archive_terms)) + r")(?!\w)", re.I)
     registry = load_archive_registry()
+    enabled_domains = tuple(domain for domain in domains if domain not in registry or registry[domain].allows_discovery)
+    wayback_only = getattr(args, "wayback_only", False)
+    archive_enabled = not args.no_archive and not wayback_only
     archive_coverage = {}
     skipped_days = 0
     for domain in domains:
         spec = registry.get(domain)
-        if spec is None or not spec.earliest_year:
+        if spec is None or not spec.allows_discovery or not spec.earliest_year:
             continue
         archive_coverage[domain] = spec.earliest_year
         if start.year < spec.earliest_year:
@@ -250,58 +253,81 @@ def run_backfill(args):
             last = min(end, cutoff - timedelta(days=1))
             if last >= start:
                 skipped_days += (last - start).days + 1
-    wayback_only = getattr(args, "wayback_only", False)
     if wayback_only and not args.search_results:
         raise ValueError("--wayback-only requires --search-results from archive wayback")
-    archive = [] if args.no_archive or wayback_only else list(
+    archive = [] if not archive_enabled else list(
         archive_jobs(domains, start, end, registry, pages=args.archive_pages)
     )
-    source_items = []
-    if not args.no_archive and not wayback_only:
-        for domain in domains:
-            spec = registry.get(domain)
-            if spec is not None and spec.discovery_mode in {"wordpress", "sitemap"}:
-                source_items.extend(discover_for_spec(spec, start, end))
-    if not (archive or source_items or args.query or args.search_results):
+    source_specs = [registry[domain] for domain in enabled_domains if archive_enabled and domain in registry
+                    and registry[domain].discovery_mode in {"wordpress", "sitemap"}]
+    if args.query and not wayback_only:
+        rss_domains = enabled_domains
+    else:
+        rss_domains = tuple(domain for domain in enabled_domains if archive_enabled and domain in registry
+                            and registry[domain].discovery_mode == "google_news")
+    if not (archive or source_specs or rss_domains or args.query or args.search_results):
         raise ValueError("Select a supported archive portal, --query, or --search-results")
     topic = config.topic.id
     default = config.get_output_path()
     output = Path(args.output) if args.output else default.with_name(f"{default.stem}-{start}_to_{end}.jsonl")
     candidates = {}
+    candidate_sources = defaultdict(set)
+    source_reports = {}
 
-    def add(url, discoveries, timestamp=None):
+    def add(url, discoveries, source, timestamp=None):
         if allowed_url(url, domains):
-            item = candidates.setdefault(url_key(url), (url, set(), set()))
+            key = url_key(url)
+            candidate_sources[key].add(source)
+            item = candidates.setdefault(key, (url, set(), set()))
             item[1].update(discoveries)
             if parse_capture_timestamp(timestamp) is not None:
                 item[2].add((timestamp, urlunsplit(urlsplit(url)._replace(fragment=""))))
 
     if args.search_results:
+        source_reports["import"] = {}
         with args.search_results.open(encoding="utf-8-sig") as source:
             for line in source:
                 if line.strip():
                     hit = json.loads(line)
-                    add(hit["url"], hit["queries"], hit.get("wayback_timestamp"))
-    for item in source_items:
-        add(item["url"], item["queries"])
-    if args.query and not wayback_only:
+                    add(hit["url"], hit["queries"], "import", hit.get("wayback_timestamp"))
+    for spec in source_specs:
+        metrics = Counter()
+        items = discover_for_spec(spec, start, end, metrics=metrics)
+        source_reports.setdefault(spec.discovery_mode, {"by_portal": {}})["by_portal"][spec.domain] = {
+            "status": "complete" if items else "no_results" if metrics["valid_pages"] else "unavailable",
+            "candidates": len(items), **metrics,
+        }
+        for item in items:
+            add(item["url"], item["queries"], spec.discovery_mode)
+    if rss_domains:
+        state = NewsSearchState(getattr(args, "rss_cache_dir", None))
         for url, origin in search_links(
-            domains, args.query, start, end, getattr(args, "query_period", "quarter"),
-            cache_dir=getattr(args, "rss_cache_dir", None),
+            rss_domains, args.query or terms, start, end, getattr(args, "query_period", "quarter"),
+            state=state,
         ):
-            add(url, (origin,))
+            add(url, (origin,), "google_news")
+        source_reports["google_news"] = {"by_portal": state.report()}
     failures = 0
     pages_fetched = 0
     counts = Counter()
+    source_statuses = defaultdict(Counter)
     records = {}
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
-        for links, pages in pool.map(lambda job: archive_links(job, headline_match), archive):
+        index_by_portal = defaultdict(Counter)
+        for (domain, _, _, _), (links, pages) in zip(archive, pool.map(lambda job: archive_links(job, headline_match), archive)):
+            stats = index_by_portal[domain]
+            stats["jobs"] += 1
+            stats["pages_fetched"] += pages
             pages_fetched += pages
             if links is None:
+                stats["failed_jobs"] += 1
                 failures += 1
                 continue
+            stats["candidate_links"] += len(links)
             for url, origin in links.items():
-                add(url, (origin,))
+                add(url, (origin,), "index")
+        if archive:
+            source_reports["index"] = {"by_portal": dict(index_by_portal)}
         results = pool.map(
             lambda item: extract_candidate(item, domains, keywords, start, end, topic, wayback_only),
             candidates.values(),
@@ -313,8 +339,10 @@ def run_backfill(args):
                     if row.get("topic") != topic or not start <= isoparse(row["publish_date"]).date() <= end:
                         raise ValueError(f"Existing output belongs to another topic or date range: {output}")
                     records[url_key(row["url"])] = row
-        for status, row in results:
+        for candidate_key, (status, row) in zip(candidates, results):
             counts[status] += 1
+            for source in candidate_sources[candidate_key]:
+                source_statuses[source][status] += 1
             if row:
                 key = url_key(row["url"])
                 old = records.get(key, {})
@@ -335,12 +363,17 @@ def run_backfill(args):
             for row in content_index.values():
                 print(json.dumps(row, ensure_ascii=False), file=target)
         staged.replace(output)
+    by_source = Counter(source for sources in candidate_sources.values() for source in sources)
+    for source, report in source_reports.items():
+        report["unique_candidates"] = by_source[source]
+        report["article_status"] = dict(source_statuses[source])
     write_report(
         output, start.isoformat(), end.isoformat(),
         extra={
             "archive_coverage": archive_coverage,
             "archive_days_skipped": skipped_days,
             "article_status": dict(counts),
+            "discovery_sources": source_reports,
         },
     )
     print(f"backfill articles={len(content_index)} | candidates={len(candidates)} | archive_jobs={len(archive)} | skipped_days={skipped_days}")
@@ -348,4 +381,5 @@ def run_backfill(args):
             "archive_jobs": len(archive), "archive_pages": pages_fetched,
             "archive_failures": failures, "article_status": dict(counts),
             "archive_coverage": archive_coverage, "archive_days_skipped": skipped_days,
+            "discovery_sources": source_reports,
             "report": str(output.with_suffix(".report.json"))}

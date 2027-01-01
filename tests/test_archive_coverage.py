@@ -61,6 +61,33 @@ class ProbeTemplateDiscoveryTests(TestCase):
 
 
 class ArchiveCoverageTests(TestCase):
+    def test_filters_exact_dates_and_resolves_most_specific_portal(self):
+        rows = [
+            {"url": "https://news.detik.com/a", "verified_publication_date": "2025-05-31"},
+            {"url": "https://news.detik.com/b", "verified_publication_date": "2025-06-01"},
+            {"url": "https://metro.news.detik.com/c", "date_hint": "2025-06-30"},
+            {"url": "https://news.detik.com/d"},
+        ]
+        report = build_coverage(rows, {}, ["detik.com", "metro.news.detik.com"],
+                                date(2025, 6, 1), date(2025, 6, 30))
+        self.assertEqual(report["portals_total"], 2)
+        self.assertEqual(report["by_year"]["2025"], {"candidates": 2, "verified": 1})
+        portals = {portal["domain"]: portal for portal in report["portals"]}
+        self.assertEqual(portals["detik.com"]["verified"], 1)
+        self.assertEqual(portals["detik.com"]["undated_candidates"], 1)
+        self.assertEqual(portals["metro.news.detik.com"]["candidates"], 1)
+
+    def test_output_cannot_replace_input(self):
+        with TemporaryDirectory() as folder:
+            manifest = Path(folder) / "verify.jsonl"
+            fixture = b'{"url":"https://example.com/article"}\n'
+            manifest.write_bytes(fixture)
+            args = SimpleNamespace(manifest=[manifest], out=manifest, start_date=date(2025, 1, 1),
+                                   end_date=date(2025, 12, 31))
+            with self.assertRaisesRegex(ValueError, "differ"):
+                run_coverage(args)
+            self.assertEqual(manifest.read_bytes(), fixture)
+
     def test_groups_by_portal_and_year_and_marks_disabled(self):
         spec_ok = ArchiveSpec(domain="ok.example", template_url="https://ok.example/indeks?date={day}",
                               article_regex=re.compile(r"/read/"), discovery_mode="index")

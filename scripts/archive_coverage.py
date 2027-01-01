@@ -13,7 +13,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from processors.archive_registry import load_archive_registry
+from processors.date_meta import parse_published_date
 from processors.dedup import url_key
+from scripts.historical_discovery import atomic_lines
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CATALOG_PATH = REPO_ROOT / "config" / "portals_catalog.json"
@@ -29,12 +31,12 @@ def _manifest_rows(paths):
                         yield row
 
 
-def _row_domain(row):
-    domain = row.get("domain")
-    if domain:
-        return str(domain).lower().removeprefix("www.")
-    host = (urlsplit(str(row.get("url", ""))).hostname or "").lower()
-    return host.removeprefix("www.")
+def _row_domain(row, known_domains):
+    url = row.get("canonical_url") or row.get("url") or ""
+    host = (urlsplit(str(url)).hostname or "").removeprefix("www.")
+    domain = str(row.get("domain") or "").lower().removeprefix("www.")
+    return next((name for name in known_domains if host == name or host.endswith("." + name)
+                 or domain == name or domain.endswith("." + name)), domain or host)
 
 
 def _row_status(row):
@@ -45,39 +47,36 @@ def _row_status(row):
     return "candidate"
 
 
-def _row_year(row):
-    stamp = (row.get("publish_date") or row.get("verified_publication_date")
-             or row.get("date_hint") or "")
-    stamp = str(stamp)
-    if len(stamp) >= 4 and stamp[:4].isdigit():
-        return int(stamp[:4])
-    return None
-
-
 def build_coverage(rows, registry, catalog_domains, start, end):
+    known_domains = set(catalog_domains) | set(registry)
+    by_specificity = sorted(known_domains, key=lambda name: (-len(name), name))
     stats = defaultdict(lambda: {"candidates": 0, "verified": 0, "statuses": Counter(),
                                  "years": defaultdict(lambda: {"candidates": 0, "verified": 0}),
-                                 "verified_urls": set()})
+                                 "verified_urls": set(), "undated_candidates": 0})
     for row in rows:
-        domain = _row_domain(row)
+        domain = _row_domain(row, by_specificity)
         if not domain:
             continue
+        published = parse_published_date(row.get("publish_date") or row.get("verified_publication_date"))
+        stamp = published or parse_published_date(row.get("date_hint"))
+        if stamp is None:
+            stats[domain]["undated_candidates"] += 1
+            continue
+        if not start <= stamp.date() <= end:
+            continue
         status = _row_status(row)
-        year = _row_year(row)
         entry = stats[domain]
         entry["candidates"] += 1
         entry["statuses"][status] += 1
-        if start.year <= (year or 0) <= end.year:
-            entry["years"][year]["candidates"] += 1
-        if status == "accepted":
+        entry["years"][stamp.year]["candidates"] += 1
+        if status == "accepted" and published:
             key = url_key(str(row.get("canonical_url") or row.get("url") or ""))
             if key not in entry["verified_urls"]:
                 entry["verified_urls"].add(key)
                 entry["verified"] += 1
-                if start.year <= (year or 0) <= end.year:
-                    entry["years"][year]["verified"] += 1
+                entry["years"][stamp.year]["verified"] += 1
 
-    domains = sorted(set(catalog_domains) | set(registry) | set(stats))
+    domains = sorted(known_domains | set(stats))
     portals = []
     registry_summary = Counter()
     manual = []
@@ -92,6 +91,7 @@ def build_coverage(rows, registry, catalog_domains, start, end):
             "mode": mode,
             "enabled": enabled,
             "candidates": entry["candidates"] if entry else 0,
+            "undated_candidates": entry["undated_candidates"] if entry else 0,
             "verified": entry["verified"] if entry else 0,
             "statuses": dict(entry["statuses"]) if entry else {},
             "by_year": {str(year): dict(counts) for year, counts in sorted(entry["years"].items())}
@@ -121,6 +121,11 @@ def build_coverage(rows, registry, catalog_domains, start, end):
 def run_coverage(args):
     if args.start_date > args.end_date:
         raise ValueError("start-date must not be after end-date")
+    out = Path(args.out) if getattr(args, "out", None) else None
+    if out and any(out.resolve() == Path(path).resolve() or
+                   (out.exists() and Path(path).exists() and out.samefile(path))
+                   for path in args.manifest):
+        raise ValueError("Coverage output must differ from its input manifests")
     registry = load_archive_registry()
     catalog_domains = []
     try:
@@ -130,9 +135,8 @@ def run_coverage(args):
         pass
     report = build_coverage(_manifest_rows(args.manifest), registry, catalog_domains,
                             args.start_date, args.end_date)
-    if getattr(args, "out", None):
-        out = Path(args.out)
+    if out:
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        atomic_lines(out, (json.dumps(report, indent=2, ensure_ascii=False),))
         report["report"] = str(out)
     return report

@@ -159,11 +159,24 @@ Registry entries also declare a `discovery_mode`:
 crawl), `google_news` (sharded Google News RSS fallback), or `manual`
 (documented gap; `enabled: false` skips all automated discovery). For
 `wordpress` and `sitemap` entries, `topic backfill` runs the discovery source
-inline before fetching articles; optional fields are `wp_api_base`,
-`sitemap_url`, `rate_limit_rps`, and `enabled`. `--query-period
+inline before fetching articles. For `google_news` entries it searches using
+the topic keywords by default. An explicit `--query` searches the selected
+enabled portals with the supplied terms. `--no-archive` disables registry-driven
+discovery. Optional registry fields include `wp_api_base`, `sitemap_url`,
+`rate_limit_rps`, and `enabled`. `--query-period
 month|quarter|year|all` (default `quarter`) shards Google News searches so
 portals do not hit the ~100-result cap per query; `--rss-cache-dir <dir>`
-caches raw RSS responses per query/window for cheap reruns.
+caches validated RSS responses per query/window and saves successful publisher
+URL resolutions in the same directory (default: `data/state/google_news`).
+Feed cache entries for date windows ending in the last two days expire after
+15 minutes.
+An HTTP 429 pauses Google News requests across windows and reruns until
+`Retry-After` expires, or for 60 seconds if Google sends no usable deadline.
+The backfill report's `discovery_sources.google_news.by_portal` includes feed
+counts, resolved and deferred links, cache hits, and remaining cooldown seconds.
+Each source also lists the verification outcomes of the candidates it supplied.
+An article discovered by multiple sources contributes to each source's counts.
+Other discovery sources can continue while Google News is paused.
 
 ### Archive coverage audit and Wayback candidates
 
@@ -183,10 +196,11 @@ run or an external search. Use `--wayback-limit` to look up a bounded number
 of exact candidate URLs per portal with an optional independent capture window.
 `--related` expands verified publisher pages by one hop. Registry entries with
 `discovery_mode: wordpress` or `sitemap` are also queried automatically (use
-`--full` to enumerate every candidate instead of stopping at
-`--candidate-limit`). `--search-period month|quarter|year` controls the
+`--full` to remove the candidate limit while keeping the sitemap and
+publisher page limits). `--search-period month|quarter|year` controls the
 Google News RSS window size (default `year`); `--rss-cache-dir <dir>` reuses
-cached RSS responses.
+cached RSS responses and successful resolutions. Per-portal discovery reports
+include RSS failures and cooldowns. `--resume` revisits partial RSS results.
 
 Output candidates carry the discovery source and any available date hint.
 Verification checks sampled article pages for a publication date and readable
@@ -220,6 +234,10 @@ the registry) with one command:
 ```bash
 python cli.py archive coverage --manifest data/reports/historical_verified.jsonl --start-date 2025-01-01 --end-date 2026-12-31 --out data/reports/archive_coverage.json
 ```
+
+Coverage uses inclusive dates. Candidates with no usable date are reported
+as `undated_candidates` per portal. Use a different path for `--out` than
+any input manifest.
 
 Verification prioritizes in-range date hints. Add `--head-probe` to stop
 reading a live page when its complete HTML head declares a publication date

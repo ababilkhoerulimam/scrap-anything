@@ -12,6 +12,54 @@ from scripts import topic_backfill
 
 
 class TopicBackfillTests(TestCase):
+    def test_registry_rss_uses_topic_keywords_and_skips_disabled_portals(self):
+        with TemporaryDirectory() as folder:
+            args = self._args(Path(folder), portal=["antaranews.com", "tempo.co"])
+            with patch.object(topic_backfill, "search_google_news", return_value=[]) as search:
+                report = topic_backfill.run_backfill(args)
+            self.assertEqual(report["candidates"], 0)
+            self.assertEqual(search.call_args.args[:2], (("antaranews.com",), ["prabowo"]))
+
+    def test_reports_rate_limited_rss_even_when_dated_index_yields_an_article(self):
+        with TemporaryDirectory() as folder:
+            args = self._args(Path(folder), portal=["antaranews.com", "detik.com"])
+            article = "https://news.detik.com/berita/d-123/demo"
+
+            def blocked(domains, queries, start, end, *, state):
+                state.count(domains[0], "resolve_rate_limited")
+                state.defer({"Retry-After": "120"})
+                return []
+
+            with patch.object(topic_backfill, "search_google_news", side_effect=blocked), patch.object(
+                topic_backfill, "archive_links", return_value=({article: "index"}, 1)
+            ), patch.object(topic_backfill, "extract_candidate", return_value=(
+                "accepted", {"url": article, "publish_date": "2024-10-20T01:00:00+07:00", "content": "article",
+                             "discovery_queries": ["index"]},
+            )):
+                report = topic_backfill.run_backfill(args)
+            self.assertEqual(report["articles"], 1)
+            self.assertEqual(report["discovery_sources"]["google_news"]["by_portal"]["antaranews.com"]["status"],
+                             "rate_limited")
+            self.assertEqual(report["discovery_sources"]["index"]["unique_candidates"], 1)
+            self.assertEqual(report["discovery_sources"]["index"]["article_status"], {"accepted": 1})
+            stored = json.loads(Path(report["report"]).read_text(encoding="utf-8"))
+            self.assertEqual(stored["discovery_sources"], report["discovery_sources"])
+
+    def test_empty_configured_wordpress_source_is_valid(self):
+        with TemporaryDirectory() as folder:
+            args = self._args(Path(folder), portal=["beritajatim.com"])
+            with patch.object(topic_backfill, "discover_for_spec", return_value=[]) as discover:
+                report = topic_backfill.run_backfill(args)
+            discover.assert_called_once()
+            self.assertEqual(report["articles"], 0)
+
+    def test_explicit_rss_query_does_not_send_disabled_domains(self):
+        with TemporaryDirectory() as folder:
+            args = self._args(Path(folder), portal=["detik.com", "tempo.co"], no_archive=True, query=["demo"])
+            with patch.object(topic_backfill, "search_google_news", return_value=[]) as search:
+                topic_backfill.run_backfill(args)
+            self.assertEqual(search.call_args.args[0], ("detik.com",))
+
     def _topic(self, root):
         topic = root / "example.yaml"
         topic.write_text("topic:\n  id: example\n  name: Example\nkeywords: [prabowo]\n", encoding="utf-8")
