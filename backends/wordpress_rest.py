@@ -20,7 +20,7 @@ from urllib.parse import quote, urlparse
 from processors.cleaner import clean_news_text
 from processors.extraction_rules import _strip_tags
 
-_FIELDS = "content.rendered,title.rendered,link"
+_FIELDS = "content.rendered,title.rendered,link,date"
 
 
 def slug_from_url(url: str) -> Optional[str]:
@@ -74,7 +74,7 @@ def parse_post_payload(body: bytes | str) -> Optional[Dict[str, str]]:
         return None
 
     title = clean_news_text(_strip_tags((item.get("title") or {}).get("rendered") or ""))
-    return {"content": content, "title": title}
+    return {"content": content, "title": title, "date": str(item.get("date") or "")}
 
 
 async def fetch_post_body(

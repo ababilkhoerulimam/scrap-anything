@@ -19,10 +19,12 @@ from bs4 import BeautifulSoup
 from dateutil.parser import isoparse
 import requests
 
-from channels.portal_news import extract_clean_article_text, extract_title
+from channels.portal_news import extract_clean_article_text, extract_title, paragraph_text_ratio
 from processors.archive_registry import load_archive_registry
+from processors.article_ladder import close_runtimes, fetch_article_response
 from processors.backfill_checkpoint import BackfillCheckpoint
-from processors.content_policy import MIN_BODY_CHARS
+from processors.cleaner import normalize_article
+from processors.content_policy import MIN_BODY_CHARS, REJECT, shape_decision
 from processors.date_meta import WIB, article_metadata
 from processors.dedup import content_key, url_key
 from processors.discovery_sources import RobotsPolicy, discover_for_spec
@@ -161,7 +163,7 @@ def _rate_limit_rps(domains):
     return max((_RATE_LIMITS.get(domain, 0.0) for domain in domains), default=0.0)
 
 
-def fetch_page(url, domains, data=None, *, replay=False, ignore_robots=False):
+def fetch_page(url, domains, data=None, *, replay=False, ignore_robots=False, ladder=False):
     """Check redirect targets before sending requests to them."""
     for _ in range(5):
         capture = replay_capture(url) if replay else None
@@ -170,6 +172,8 @@ def fetch_page(url, domains, data=None, *, replay=False, ignore_robots=False):
             raise ValueError("URL outside selected portals")
         if not replay and not ignore_robots and not ROBOTS.wait(original_url, _rate_limit_rps(domains)):
             raise ValueError("Blocked by robots.txt")
+        if ladder and not replay and data is None:
+            return fetch_article_response(url, urlsplit(url).hostname or "")
         if data is None:
             response = requests.get(url, timeout=(5, 12), allow_redirects=False, headers=BROWSER_HEADERS)
         else:
@@ -326,8 +330,15 @@ def extract_article(response, url, discoveries, domains, keywords, start, end, t
     url = urlunsplit(urlsplit(url)._replace(fragment=""))
     host = urlsplit(url).hostname.removeprefix("www.")
     title = extract_title(response.text, url)
-    content = extract_clean_article_text(response.text, host)
-    has_body = bool(title and len(content or "") >= MIN_BODY_CHARS)
+    precleaned = getattr(response, "precleaned_content", None)
+    if precleaned is not None:
+        content = normalize_article(precleaned)
+        ratio = None
+    else:
+        content = normalize_article(extract_clean_article_text(response.text, host))
+        ratio = paragraph_text_ratio(response.text)
+    label, quality, _ = shape_decision(content, url, paragraph_ratio=ratio)
+    has_body = bool(title and len(content or "") >= MIN_BODY_CHARS and quality != REJECT)
     relevant = has_body and (keywords is None or bool(keywords.search(f"{title}\n{content}")))
     if evidence is not None:
         evidence.update({"canonical_url": url, "extracted": has_body, "title": title,
@@ -336,7 +347,10 @@ def extract_article(response, url, discoveries, domains, keywords, start, end, t
             return ("topic_mismatch" if has_body else "no_body"), None
     elif not relevant:
         return "unrelated_or_no_body", None
-    row = build_topic_record(url, title, content, topic, host, stamp.isoformat())
+    row = build_topic_record(
+        url, title, content, topic, host, stamp.isoformat(),
+        quality=quality, content_chars=len(content), backend=getattr(response, "backend", ""),
+    )
     row["discovery_queries"] = sorted(discoveries)
     if capture:
         row["archive_snapshot_url"] = response.url
@@ -364,7 +378,7 @@ def extract_candidate(item, domains, keywords, start, end, topic, wayback_only=F
 
     if not wayback_only:
         try:
-            response = fetch_page(url, domains, ignore_robots=ignore_robots)
+            response = fetch_page(url, domains, ignore_robots=ignore_robots, ladder=True)
         except (requests.RequestException, ValueError) as exc:
             if evidence is not None:
                 evidence.setdefault("attempts", []).append(fetch_error(exc, "live", url))
@@ -533,6 +547,7 @@ def run_backfill(args):
         records = {}
         audit_rows = []
         with ExitStack() as stack, ThreadPoolExecutor(max_workers=args.workers) as pool:
+            stack.callback(close_runtimes)
             checkpoint = None
             saved_results = {}
             if resume:

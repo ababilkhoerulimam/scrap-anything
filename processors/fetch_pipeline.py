@@ -286,7 +286,9 @@ async def fetch_article(
         if post:
             content = normalize_article(post.get("content") or "")
             if len(content) >= min_content_length:
-                result = _success(content, "wordpress_rest", post.get("title") or "", url=url)
+                result = _success(
+                    content, "wordpress_rest", post.get("title") or "", post.get("date") or "", url=url,
+                )
                 if result.content is not None:
                     return _keep(result)
                 rejected = result

@@ -23,7 +23,8 @@ ARTICLE_HTML = "<html><body><article><p>" + (
 def _wp_payload(chars=400, title="Judul WP"):
     body = "<p>" + ("Isi artikel dari WordPress REST. " * (chars // 30 + 1)) + "</p>"
     return json.dumps(
-        [{"content": {"rendered": body}, "title": {"rendered": title}, "link": "https://x/y"}]
+        [{"content": {"rendered": body}, "title": {"rendered": title},
+          "link": "https://x/y", "date": "2026-10-22T10:00:00"}]
     ).encode("utf-8")
 
 
@@ -71,7 +72,7 @@ class EndpointTests(unittest.TestCase):
     def test_base_without_posts_segment(self):
         self.assertEqual(
             endpoint_for("https://x.com/wp-json/wp/v2", "https://x.com/2026/10/18/judul"),
-            "https://x.com/wp-json/wp/v2/posts?slug=judul&_fields=content.rendered,title.rendered,link",
+            "https://x.com/wp-json/wp/v2/posts?slug=judul&_fields=content.rendered,title.rendered,link,date",
         )
 
     def test_base_with_posts_segment_is_not_doubled(self):
@@ -91,6 +92,7 @@ class PayloadTests(unittest.TestCase):
         self.assertIsNotNone(parsed)
         self.assertGreater(len(parsed["content"]), 200)
         self.assertEqual(parsed["title"], "Judul WP")
+        self.assertEqual(parsed["date"], "2026-10-22T10:00:00")
 
     def test_valid_payload_as_text(self):
         # curl_cffi's async transport returns resp.text, not bytes.

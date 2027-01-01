@@ -97,7 +97,7 @@ class TopicBackfillTests(TestCase):
                 old_url: header.format("2024-10-19T10:00:00+07:00") + "<title>Prabowo di Jakarta</title>",
             }
 
-            def fetch(url, domains, data=None, ignore_robots=False):
+            def fetch(url, domains, data=None, ignore_robots=False, ladder=False):
                 self.assertEqual(domains, ("detik.com",))
                 if url not in pages:
                     raise requests.HTTPError("404")
@@ -201,9 +201,6 @@ class TopicBackfillTests(TestCase):
             robots.status_code = 404
             robots.url = "http://www.kompas.com/robots.txt"
             robots._content = b""
-            unavailable = requests.Response()
-            unavailable.status_code = 404
-            unavailable.url = article
             redirect = requests.Response()
             redirect.status_code = 302
             redirect.headers["Location"] = actual
@@ -213,12 +210,14 @@ class TopicBackfillTests(TestCase):
             snapshot._content = page.encode()
             topic_backfill.ROBOTS._rules.clear()
             topic_backfill.ROBOTS._last.clear()
-            with patch.object(topic_backfill.requests, "get",
-                              side_effect=[robots, unavailable, redirect, snapshot]) as get:
+            with patch.object(topic_backfill, "fetch_article_response",
+                              side_effect=requests.HTTPError("HTTP 404 Not Found")), patch.object(
+                topic_backfill.requests, "get", side_effect=[robots, redirect, snapshot],
+            ) as get:
                 self.assertEqual(topic_backfill.run_backfill(args)["articles"], 1)
             self.assertEqual(
                 [call.args[0] for call in get.call_args_list],
-                ["http://www.kompas.com/robots.txt", article, requested, actual],
+                ["http://www.kompas.com/robots.txt", requested, actual],
             )
             topic_backfill.ROBOTS._rules.clear()
             topic_backfill.ROBOTS._last.clear()
@@ -334,6 +333,54 @@ class TopicBackfillTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(get.call_count, 1)
         robots.wait.assert_not_called()
+
+    def test_fetch_page_ladder_uses_article_ladder_and_skips_robots_when_ignored(self):
+        response = SimpleNamespace(url="https://example.com/berita/1", status_code=200)
+        with patch.object(topic_backfill, "fetch_article_response", return_value=response) as ladder, patch.object(
+            topic_backfill, "ROBOTS"
+        ) as robots:
+            result = topic_backfill.fetch_page(
+                "https://example.com/berita/1", ("example.com",), ignore_robots=True, ladder=True,
+            )
+        self.assertIs(result, response)
+        ladder.assert_called_once_with("https://example.com/berita/1", "example.com")
+        robots.wait.assert_not_called()
+
+    def test_extract_candidate_uses_ladder_for_live_fetch(self):
+        body = "Prabowo membahas kebijakan pangan dalam rapat kabinet di Jakarta. " * 10
+        html = '<meta property="article:published_time" content="2024-10-20T08:00:00+07:00"><title>Prabowo</title>'
+        response = SimpleNamespace(
+            url="https://detik.com/berita/1", content=html.encode(), text=html,
+            backend="curl_impersonate", precleaned_content=body,
+        )
+        with patch.object(topic_backfill, "fetch_page", return_value=response) as fetch:
+            status, row = topic_backfill.extract_candidate(
+                ("https://detik.com/berita/1", {"index"}, set()),
+                ("detik.com",), topic_backfill.re.compile("Prabowo"), date(2024, 10, 20), date(2024, 10, 20),
+                "prabowo", ignore_robots=True,
+            )
+        fetch.assert_called_once_with(
+            "https://detik.com/berita/1", ("detik.com",), ignore_robots=True, ladder=True,
+        )
+        self.assertEqual(status, "accepted")
+        self.assertEqual(row["backend"], "curl_impersonate")
+        self.assertEqual(row["quality"], "ok")
+
+    def test_extract_article_rejects_reader_envelope(self):
+        body = "URL Source: https://detik.com/berita/1\nMarkdown Content:\n" + "Prabowo membahas kebijakan pangan. " * 10
+        html = '<meta property="article:published_time" content="2024-10-20T08:00:00+07:00"><title>Prabowo</title>'
+        response = SimpleNamespace(
+            url="https://detik.com/berita/1", content=html.encode(), text=html,
+            backend="jina_reader", precleaned_content=body,
+        )
+        evidence = {"fetched": False, "extracted": False}
+        with patch.object(topic_backfill, "fetch_page", return_value=response):
+            status, row = topic_backfill.extract_candidate(
+                ("https://detik.com/berita/1", {"index"}, set()),
+                ("detik.com",), None, date(2024, 10, 20), date(2024, 10, 20), "prabowo", evidence=evidence,
+            )
+        self.assertEqual(status, "no_body")
+        self.assertIsNone(row)
 
     def test_archive_links_forwards_ignore_robots_to_fetch_page(self):
         spec = topic_backfill.load_archive_registry()["detik.com"]
