@@ -15,6 +15,7 @@ import time
 from collections import Counter, deque
 from datetime import date, timedelta
 from gzip import GzipFile
+from html import unescape
 from io import BytesIO
 from threading import Lock
 from time import monotonic, sleep
@@ -118,6 +119,14 @@ class RobotsPolicy:
 def _allowed(url: str, domain: str) -> bool:
     host = (urlsplit(url).hostname or "").lower()
     return host == domain or host.endswith("." + domain)
+
+
+def _clean_title(raw: Any) -> str:
+    if isinstance(raw, dict):
+        raw = raw.get("rendered") or ""
+    if not isinstance(raw, str):
+        return ""
+    return re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", " ", raw))).strip()
 
 
 def _url_date(url: str) -> Optional[date]:
@@ -250,7 +259,7 @@ def discover_wordpress(
                 "order": "asc",
                 "per_page": str(per_page),
                 "page": str(page),
-                "_fields": "link,date",
+                "_fields": "link,date,title",
             }
             url = base + "wp/v2/posts?" + urlencode(params)
             if requests and delay > 0:
@@ -287,6 +296,9 @@ def discover_wordpress(
                     continue
                 seen.add(key)
                 row: Dict[str, Any] = {"url": link, "queries": [f"wordpress:{base}"]}
+                title = _clean_title(post.get("title"))
+                if title:
+                    row["title"] = title
                 stamp = parse_published_date(post.get("date"))
                 if stamp is not None:
                     row["date_hint"] = stamp.date().isoformat()
@@ -404,6 +416,9 @@ def discover_sitemap(
                 continue
             seen_urls.add(key)
             row: Dict[str, Any] = {"url": loc, "queries": [f"sitemap:{url}"]}
+            title = _clean_title(node.findtext(".//{*}news/{*}title") or node.findtext(".//{*}title"))
+            if title:
+                row["title"] = title
             if hint is not None:
                 row["date_hint"] = hint.isoformat()
             items.append(row)

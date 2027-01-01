@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import threading
 from time import monotonic
 from typing import Any, Dict, Optional
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
 from dateutil.parser import isoparse
@@ -148,6 +148,17 @@ def allowed_url(url, domains):
         and parsed.netloc.lower() in {host, f"{host}:{default_port}"}
         and any(host == domain or host.endswith("." + domain) for domain in domains)
     )
+
+
+_SPEC_FILTER_SOURCES = {"wordpress", "sitemap"}
+
+
+def _candidate_matches(url, title, matcher):
+    """True when a spec candidate's title or URL slug matches the topic terms."""
+    if title and matcher.search(title):
+        return True
+    slug = re.sub(r"[-_/]+", " ", unquote(urlsplit(url).path))
+    return bool(matcher.search(slug))
 
 
 def _fetch_robots(url):
@@ -433,6 +444,8 @@ def run_backfill(args):
     headline_match = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, archive_terms)) + r")(?!\w)", re.I)
     if getattr(args, "archive_include_unmatched", False):
         headline_match = None
+    prefilter_candidates = getattr(args, "prefilter_candidates", False)
+    candidate_matcher = headline_match if headline_match is not None else keywords
     registry = load_archive_registry()
     enabled_domains = tuple(domain for domain in domains if domain not in registry or registry[domain].allows_discovery)
     wayback_only = getattr(args, "wayback_only", False)
@@ -485,6 +498,8 @@ def run_backfill(args):
         progress.set_stage("discovery:start")
         candidates = {}
         candidate_sources = defaultdict(set)
+        candidate_titles = {}
+        candidates_filtered = 0
         dirty_candidates = set()
         source_reports = {}
         with ExitStack() as stack:
@@ -497,12 +512,14 @@ def run_backfill(args):
                 checkpoint = stack.enter_context(BackfillCheckpoint(checkpoint_path, settings))
                 saved_results = checkpoint.completed()
 
-            def add(url, discoveries, source, timestamp=None, capture_url=None):
+            def add(url, discoveries, source, timestamp=None, capture_url=None, title=""):
                 if allowed_url(url, domains):
                     key = url_key(url)
                     candidate_sources[key].add(source)
                     item = candidates.setdefault(key, (url, set(), set()))
                     item[1].update(discoveries)
+                    if title and not candidate_titles.get(key):
+                        candidate_titles[key] = title
                     if parse_capture_timestamp(timestamp) is not None:
                         item[2].add((timestamp, urlunsplit(urlsplit(capture_url or url)._replace(fragment=""))))
                     dirty_candidates.add(key)
@@ -513,19 +530,33 @@ def run_backfill(args):
                 items = []
                 for key, (url, discoveries, captures) in candidates.items():
                     if key in dirty_candidates:
-                        items.append({"url": url, "queries": sorted(discoveries), "captures": sorted(captures),
-                                      "sources": sorted(candidate_sources[key])})
+                        payload = {"url": url, "queries": sorted(discoveries), "captures": sorted(captures),
+                                   "sources": sorted(candidate_sources[key])}
+                        if candidate_titles.get(key):
+                            payload["title"] = candidate_titles[key]
+                        items.append(payload)
                 checkpoint.save_discovered(items)
                 dirty_candidates.clear()
 
             completed_units = {}
             if checkpoint:
                 for item in checkpoint.saved_candidates() + checkpoint.saved_discovered():
-                    for source in item["sources"]:
-                        add(item["url"], item["queries"], source)
+                    sources = item["sources"]
+                    if (prefilter_candidates and sources and set(sources) <= _SPEC_FILTER_SOURCES
+                            and not _candidate_matches(item["url"], item.get("title", ""), candidate_matcher)):
+                        candidates_filtered += 1
+                        continue
+                    for source in sources:
+                        add(item["url"], item["queries"], source, title=item.get("title", ""))
                         for timestamp, original in item["captures"]:
                             add(item["url"], (), source, timestamp, original)
                 completed_units = checkpoint.discovery_units()
+                if prefilter_candidates:
+                    logger.info(
+                        "backfill prefilter loaded candidates=%s filtered=%s",
+                        len(candidates), candidates_filtered,
+                    )
+                    progress.set("candidates_filtered", candidates_filtered)
             flush_candidates()
 
             if "import" in completed_units:
@@ -565,8 +596,21 @@ def run_backfill(args):
                 )
                 progress.add("discovery_portals_done")
                 progress.add("candidates_discovered", len(items))
+                kept = 0
                 for item in items:
-                    add(item["url"], item["queries"], spec.discovery_mode)
+                    if prefilter_candidates and not _candidate_matches(
+                        item["url"], item.get("title", ""), candidate_matcher
+                    ):
+                        candidates_filtered += 1
+                        continue
+                    add(item["url"], item["queries"], spec.discovery_mode, title=item.get("title", ""))
+                    kept += 1
+                if kept < len(items):
+                    progress.set("candidates_filtered", candidates_filtered)
+                    logger.info(
+                        "backfill discovery filtered portal=%s dropped=%s kept=%s",
+                        spec.domain, len(items) - kept, kept,
+                    )
                 flush_candidates()
                 if checkpoint:
                     payload = {"mode": spec.discovery_mode, "report": report}
@@ -781,13 +825,16 @@ def run_backfill(args):
                 "archive_days_skipped": skipped_days,
                 "article_status": dict(counts),
                 "discovery_sources": source_reports,
+                "candidates_filtered": candidates_filtered,
             },
         )
         progress.set("articles", len(content_index))
         progress.set("candidates", len(candidates))
+        progress.set("candidates_filtered", candidates_filtered)
         progress.set_stage("done")
-        print(f"backfill articles={len(content_index)} | candidates={len(candidates)} | archive_jobs={len(archive)} | skipped_days={skipped_days}")
+        print(f"backfill articles={len(content_index)} | candidates={len(candidates)} | filtered={candidates_filtered} | archive_jobs={len(archive)} | skipped_days={skipped_days}")
         return {"output": str(output), "articles": len(content_index), "candidates": len(candidates),
+                "candidates_filtered": candidates_filtered,
                 "archive_jobs": len(archive), "archive_pages": pages_fetched,
                 "archive_failures": failures, "article_status": dict(counts),
                 "archive_coverage": archive_coverage, "archive_days_skipped": skipped_days,

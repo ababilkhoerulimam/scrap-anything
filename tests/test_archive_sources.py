@@ -152,8 +152,47 @@ class WordPressDiscoveryTests(TestCase):
         self.assertEqual([item["url"] for item in items], ["https://news.example/berita/1"])
         self.assertNotIn("https://news.example/robots.txt", calls)
 
+    def test_includes_rendered_post_title_for_prefiltering(self):
+        calls = []
+
+        def fetcher(url):
+            calls.append(url)
+            if url.endswith("/robots.txt"):
+                return 404, b"", {}
+            if url.endswith("/wp-json/"):
+                return 200, _json_body({"routes": {"/wp/v2/posts": {}}}), {}
+            return 200, _json_body([
+                {"link": "https://news.example/berita/1/a", "date": "2025-01-03T08:00:00",
+                 "title": {"rendered": "Program MBG <b>Gratis</b>"}},
+            ]), {}
+
+        items = sources.discover_wordpress(
+            "news.example", date(2025, 1, 1), date(2025, 1, 31), per_page=1, fetcher=fetcher,
+        )
+        self.assertEqual(items[0]["title"], "Program MBG Gratis")
+        self.assertTrue(any("title" in call for call in calls if "/wp/v2/posts" in call))
+
 
 class SitemapDiscoveryTests(TestCase):
+    def test_extracts_news_title_for_prefiltering(self):
+        sitemap = (
+            '<urlset xmlns:news="urn:news">'
+            '<url><loc>https://news.example/berita/2025/01/06/x</loc>'
+            '<news:news><news:title>Program MBG Gratis</news:title></news:news></url>'
+            '</urlset>'
+        ).encode()
+
+        def fetcher(url):
+            if url.endswith("/sitemap.xml"):
+                return 200, sitemap, {}
+            return 404, b"", {}
+
+        items = sources.discover_sitemap(
+            "news.example", date(2025, 1, 1), date(2025, 1, 31),
+            sitemap_url="https://news.example/sitemap.xml", max_sitemaps=1, fetcher=fetcher,
+        )
+        self.assertEqual(items[0]["title"], "Program MBG Gratis")
+
     def test_truncated_gzip_does_not_stop_next_sitemap(self):
         def fetcher(url):
             if url.endswith("/sitemap.xml"):

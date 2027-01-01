@@ -156,6 +156,7 @@ def main():
     t_backfill.add_argument("--archive-pages", type=int, default=None, help="Max archive index pages per portal-day (default: registry max_pages)")
     t_backfill.add_argument("--archive-query", action="append", default=[], help="Additional archive headline term. Repeat to add more.")
     t_backfill.add_argument("--archive-include-unmatched", action="store_true", help="Check all indexed headlines, then apply topic keywords to the article")
+    t_backfill.add_argument("--prefilter-candidates", action="store_true", help="Keep only wordpress/sitemap candidates whose title or URL matches topic keywords before fetching")
     t_backfill.add_argument("--no-archive", action="store_true", help="Skip automatic registry discovery; keep explicit queries and imports")
     t_backfill.add_argument("--query", action="append", default=[], help="Google News RSS search term. Repeat to add more.")
     t_backfill.add_argument("--query-period", default="quarter", choices=["month", "quarter", "year", "all"], help="Shard Google News queries to avoid the 100-hit cap (default: quarter)")

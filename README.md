@@ -145,7 +145,10 @@ for another attempt. Each run writes `<dataset stem>.heartbeat.json` and logs
 When a URL carrying `page=all` or `single=1` yields no content, backfill
 retries the bare URL without those parameters; harvest does the same when the
 fetch returns 404. `--ignore-robots` skips the robots.txt permission check but
-keeps portal rate-limit pacing.
+keeps portal rate-limit pacing. `--prefilter-candidates` drops `wordpress` and
+`sitemap` candidates whose title or URL slug does not match the topic/archive
+keywords before fetching articles; dropped candidates are counted in
+`candidates_filtered` in the report.
 Use `--audit-out audit.jsonl` to record each candidate's discovery sources,
 fetch attempts, extraction outcome, reuse, and final corpus membership.
 
@@ -507,7 +510,7 @@ scrap-anything/
 │   ├── solopos_archive.py       Solopos Pusat Data listing discovery
 │   ├── topic_backfill.py        Historical discovery and backfill for any topic
 │   └── topic_harvester.py       Topic-agnostic 2-core and 4-core multi-process harvester
-├── tests/                       Comprehensive test suite (732 unit and integration tests)
+├── tests/                       Comprehensive test suite (736 unit and integration tests)
 ├── cli.py                       Unified command line interface
 ├── CLAUDE.md                    Developer guidance and architectural invariants
 ├── doctor.py                    Dependency and channel health diagnostics
@@ -523,7 +526,7 @@ Execute the complete test suite:
 python -m unittest discover tests
 ```
 
-All 732 unit and integration tests must pass before committing changes.
+All 736 unit and integration tests must pass before committing changes.
 
 ## License
 

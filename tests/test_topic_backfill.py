@@ -46,6 +46,57 @@ class TopicBackfillTests(TestCase):
             stored = json.loads(Path(report["report"]).read_text(encoding="utf-8"))
             self.assertEqual(stored["discovery_sources"], report["discovery_sources"])
 
+    def test_prefilter_drops_unrelated_spec_candidates_before_fetch(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            args = self._args(root, portal=["beritajatim.com"], prefilter_candidates=True)
+            items = [
+                {"url": "https://beritajatim.com/berita/olahraga", "queries": ["wordpress:x"],
+                 "title": "Prabowo Hadiri Upacara"},
+                {"url": "https://beritajatim.com/berita/bola", "queries": ["wordpress:x"],
+                 "title": "Hasil Pertandingan Bola"},
+            ]
+            accepted = ("accepted", {
+                "url": "https://beritajatim.com/berita/olahraga", "topic": "example",
+                "publish_date": "2024-10-20T01:00:00+07:00",
+                "content": "article", "discovery_queries": ["wordpress:x"],
+            })
+            with patch.object(topic_backfill, "discover_for_spec", return_value=items), patch.object(
+                topic_backfill, "extract_candidate", return_value=accepted
+            ) as extract:
+                report = topic_backfill.run_backfill(args)
+            self.assertEqual(extract.call_count, 1)
+            self.assertEqual(report["candidates"], 1)
+            self.assertEqual(report["candidates_filtered"], 1)
+
+    def test_resume_prefilter_drops_saved_unmatched_candidates(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            first_args = self._args(root, portal=["beritajatim.com"], resume=True)
+            items = [
+                {"url": "https://beritajatim.com/berita/prabowo", "queries": ["wordpress:x"]},
+                {"url": "https://beritajatim.com/berita/olahraga", "queries": ["wordpress:x"]},
+            ]
+            with patch.object(topic_backfill, "discover_for_spec", return_value=items), patch.object(
+                topic_backfill, "extract_candidate", side_effect=lambda item, *a, **k: ("accepted", {
+                    "url": item[0], "topic": "example", "publish_date": "2024-10-20T01:00:00+07:00",
+                    "content": f"content {item[0]}", "discovery_queries": ["wordpress:x"],
+                })
+            ):
+                first = topic_backfill.run_backfill(first_args)
+            self.assertEqual(first["candidates"], 2)
+            second_args = self._args(
+                root, portal=["beritajatim.com"], resume=True, prefilter_candidates=True,
+            )
+            with patch.object(
+                topic_backfill, "discover_for_spec", side_effect=AssertionError("rediscovered")
+            ), patch.object(
+                topic_backfill, "extract_candidate", side_effect=AssertionError("refetched")
+            ):
+                second = topic_backfill.run_backfill(second_args)
+            self.assertEqual(second["candidates"], 1)
+            self.assertEqual(second["candidates_filtered"], 1)
+
     def test_empty_configured_wordpress_source_is_valid(self):
         with TemporaryDirectory() as folder:
             args = self._args(Path(folder), portal=["beritajatim.com"])
