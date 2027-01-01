@@ -426,15 +426,20 @@ scrap-anything/
 │   └── social_youtube.py        YouTube video and nested reply harvester
 ├── config/
 │   ├── extraction_rules.json    Verified domain XPath and Next.js extraction rules
-│   ├── portal_fingerprints.json Sitemaps and REST endpoint fingerprints for 45 outlets
+│   ├── portal_archives.json     Dated archive index registry per portal
+│   ├── portal_fingerprints.json Sitemaps and REST endpoint fingerprints for 93 outlets
 │   ├── portals_catalog.json     Comprehensive 118-portal metadata registry
 │   ├── sports_targets.yaml      Legacy sports target list (no runtime reader)
-│   └── topics/                  Declarative topic YAML definitions (karhutla, ikn, sports)
+│   └── topics/                  Declarative topic YAML definitions (amran, ikn, karhutla, mbg, prabowo, sports)
 ├── data/
+│   ├── analytics/               Analytical export stores (SQLite, Parquet, DuckDB)
 │   ├── raw/                     Standardized line-delimited JSONL feeds
+│   ├── reports/                 Local discovery, audit, and coverage reports (gitignored)
 │   └── state/                   SQLite WAL crawl frontiers and tracking cursors
 ├── processors/
 │   ├── ad_filter.py             Ad and tracker domain filter for news portals
+│   ├── archive_registry.py      Data-driven registry of dated archive index pages
+│   ├── backfill_checkpoint.py   SQLite resume checkpoint for topic backfills
 │   ├── backup.py                Cold storage backup and cloud archive sync
 │   ├── cleaner.py               Zero-width stripper, timestamp normalizer, and deduplicator
 │   ├── cli_support.py           Shared CLI proxy bootstrap helpers
@@ -442,33 +447,52 @@ scrap-anything/
 │   ├── content_shape.py         Structural classifier for fetched bodies (article, envelope, chrome, error)
 │   ├── crawl_frontier.py        Resumable SQLite WAL queue with in-memory commit buffer
 │   ├── dapt.py                  NLP pretraining corpus formatter and text sanitizer
+│   ├── date_meta.py             Publication date extraction from meta tags and JSON-LD
+│   ├── dedup.py                 Canonical URL/content keys and JSONL merge
+│   ├── discovery.py             WordPress REST and tag-page topic discovery sources
+│   ├── discovery_sources.py     WordPress REST and sitemap archive candidate discovery
+│   ├── domain_policy.py         Per-domain traffic policy and anti-bot circuit breaker
 │   ├── exporter.py              Analytical streaming exporter for SQLite, Parquet, and DuckDB
 │   ├── extraction_rules.py      Rule-based extraction engine with XPath and Next.js support
 │   ├── fetch_pipeline.py        Hierarchical extraction ladder and proxy retry pipeline
+│   ├── google_news.py           Google News RSS search and publisher URL resolution
 │   ├── http_client.py           Resilient HTTP client with proxy pooling and backoff
 │   ├── metrics.py               Multilingual counter parser for view, like, and reply metrics
 │   ├── portal_catalog.py        Domain preset resolver and auto-routing engine
+│   ├── portal_pacing.py         Slow-portal domain pacing registry
 │   ├── record_writer.py         Canonical JSONL record sink with quality thresholding
+│   ├── report.py                Dataset report written next to every JSONL output
 │   ├── session_store.py         Per-domain cookie session storage
 │   ├── sqlite_util.py           Shared SQLite WAL connection utilities
 │   ├── topic_config.py          Pydantic v2 declarative topic validation schema
 │   ├── tweet_normalizer.py      Twitter payload mapping to canonical harvest records
+│   ├── url_filters.py           Article versus listing page URL classifier
+│   ├── wayback.py               Wayback Machine CDX discovery for historical backfills
 │   ├── worker_loop.py           Multi-core async queue dispatch loop with domain semaphores
 │   └── youtube_normalizer.py    YouTube payload mapping to video and comment records
 ├── scripts/
+│   ├── archive_coverage.py      Per-portal and per-year archive coverage summary
 │   ├── backfill_titles.py       Backfill missing article titles from stored reader envelopes
 │   ├── bench_social.py          Throughput benchmark for the YouTube harvest path
 │   ├── bench_videos.py          Video-level concurrency benchmark for the YouTube harvester
 │   ├── discover_catalog_portals.py Catalog endpoint discovery and health auditor
+│   ├── edition_coverage.py      Edition query and verified-article coverage report
 │   ├── fingerprint_portals.py   Fingerprint generator for Indonesian media outlets
+│   ├── historical_discovery.py  Reusable historical URL discovery and date sampling
+│   ├── historical_verification.py Historical candidate manifest verification journal
+│   ├── kompas_editions.py       Wayback enumeration of Kompas legacy edition paths
 │   ├── normalize_corpus.py      Re-apply current cleaning and shape rules across saved JSONL corpora
+│   ├── pdf_editions.py          Article candidate extraction from local newspaper PDFs
+│   ├── probe_archive_audit.py   Lightweight archive audit probe for news portals
 │   ├── probe_extraction.py      Live extraction probe for one domain's recent URLs
 │   ├── reharvest_low_quality.py Targeted reharvesting engine for truncated articles
 │   ├── report_yield.py          Harvest yield and content length analytical reporter
 │   ├── sitemap_backfill.py      Multi-process historical sitemap and date archive harvester
 │   ├── social_harvester.py      Social harvesting orchestrator for YouTube and Twitter
+│   ├── solopos_archive.py       Solopos Pusat Data listing discovery
+│   ├── topic_backfill.py        Historical discovery and backfill for any topic
 │   └── topic_harvester.py       Topic-agnostic 2-core and 4-core multi-process harvester
-├── tests/                       Comprehensive test suite (440 unit and integration tests)
+├── tests/                       Comprehensive test suite (703 unit and integration tests)
 ├── cli.py                       Unified command line interface
 ├── CLAUDE.md                    Developer guidance and architectural invariants
 ├── doctor.py                    Dependency and channel health diagnostics
@@ -484,7 +508,7 @@ Execute the complete test suite:
 python -m unittest discover tests
 ```
 
-All 440 unit and integration tests must pass before committing changes.
+All 703 unit and integration tests must pass before committing changes.
 
 ## License
 

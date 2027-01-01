@@ -11,7 +11,7 @@ scrap-anything (formerly Horus News Harvester / NNIH) is a topic-agnostic, decla
    - `scripts/analyze_dewa_sites.py` (DELETED)
    - The top-level `harvest`, `export`, `dapt-corpus`, and `backfill` commands in `cli.py` are deprecated and print a warning; do not build on them.
 2. **Always use the declarative topic engine (`horus` / `nnih` or `python cli.py topic ...`)**:
-   - Configuration files live in `config/topics/<topic_id>.yaml` (`karhutla.yaml`, `ikn.yaml`, `sports.yaml`).
+   - Configuration files live in `config/topics/<topic_id>.yaml` (`amran.yaml`, `ikn.yaml`, `karhutla.yaml`, `mbg.yaml`, `prabowo.yaml`, `sports.yaml`).
    - Every topic is strictly validated via Pydantic v2 (`processors/topic_config.py`).
 3. **Execution Engine**:
    - `scripts/topic_harvester.py` runs one `multiprocessing.Process` per allocated core (`--cores`, default 2), each with `--concurrency` async sockets (default 25).
@@ -57,7 +57,7 @@ All tests must pass before committing.
 ## Directory Responsibilities
 - `config/topics/`: Declarative YAML topic definitions.
 - `config/portals_catalog.json`: 118-portal registry behind the presets.
-- `config/portal_fingerprints.json`: Sitemaps and WP-REST endpoints for 45 fingerprinted outlets.
+- `config/portal_fingerprints.json`: Sitemaps and WP-REST endpoints for 93 fingerprinted outlets.
 - `config/extraction_rules.json`: Per-domain XPath and `__NEXT_DATA__` extraction rules.
 - `processors/`:
   - `topic_config.py`: Pydantic schema validation.

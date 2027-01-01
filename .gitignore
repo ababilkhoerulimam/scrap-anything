@@ -227,6 +227,7 @@ data/state/
 data/raw/
 data/analytics/
 data/reports/*.state/
+data/reports/
 .hermes/
 
 # Local audit notes and read-only measurement scripts
