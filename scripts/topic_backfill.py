@@ -57,6 +57,10 @@ ANTARA_DATELINE = re.compile(
     re.I,
 )
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+)
 logger = logging.getLogger("topic_backfill")
 
 HEARTBEAT_INTERVAL = 10.0
@@ -78,6 +82,7 @@ class Progress:
         self._thread: Optional[threading.Thread] = None
 
     def __enter__(self) -> "Progress":
+        self._write()
         self._thread = threading.Thread(target=self._run, name="backfill-heartbeat", daemon=True)
         self._thread.start()
         return self
@@ -478,75 +483,9 @@ def run_backfill(args):
         progress.set_stage("discovery:start")
         candidates = {}
         candidate_sources = defaultdict(set)
+        dirty_candidates = set()
         source_reports = {}
-
-        def add(url, discoveries, source, timestamp=None, capture_url=None):
-            if allowed_url(url, domains):
-                key = url_key(url)
-                candidate_sources[key].add(source)
-                item = candidates.setdefault(key, (url, set(), set()))
-                item[1].update(discoveries)
-                if parse_capture_timestamp(timestamp) is not None:
-                    item[2].add((timestamp, urlunsplit(urlsplit(capture_url or url)._replace(fragment=""))))
-
-        if args.search_results:
-            progress.set_stage("discovery:import")
-            source_reports["import"] = {}
-            with args.search_results.open(encoding="utf-8-sig") as source:
-                for line in source:
-                    if line.strip():
-                        hit = json.loads(line)
-                        add(hit["url"], hit["queries"], "import", hit.get("wayback_timestamp"))
-                        progress.add("import_candidates")
-        for spec in source_specs:
-            progress.set_stage(f"discovery:{spec.discovery_mode} portal={spec.domain}")
-            metrics = Counter()
-            items = discover_for_spec(spec, start, end, metrics=metrics, respect_robots=not ignore_robots)
-            source_reports.setdefault(spec.discovery_mode, {"by_portal": {}})["by_portal"][spec.domain] = {
-                "status": "complete" if items else "no_results" if metrics["valid_pages"] else "unavailable",
-                "candidates": len(items), **metrics,
-            }
-            logger.info(
-                "backfill discovery portal=%s mode=%s candidates=%s requests=%s",
-                spec.domain, spec.discovery_mode, len(items), metrics["requests"],
-            )
-            progress.add("discovery_portals_done")
-            progress.add("candidates_discovered", len(items))
-            for item in items:
-                add(item["url"], item["queries"], spec.discovery_mode)
-        if wayback_specs:
-            progress.set_stage(f"discovery:wayback portals={len(wayback_specs)}")
-            items, by_portal = discover_wayback(
-                tuple(spec.domain for spec in wayback_specs), start, end,
-                {spec.domain: spec.article_regex for spec in wayback_specs},
-                limit=WAYBACK_CDX_LIMIT,
-            )
-            report = source_reports.setdefault("wayback", {"by_portal": {}})["by_portal"]
-            for spec in wayback_specs:
-                count = by_portal.get(spec.domain, 0)
-                report[spec.domain] = {"status": "complete" if count else "no_results", "candidates": count}
-                logger.info("backfill wayback portal=%s candidates=%s", spec.domain, count)
-            progress.add("candidates_discovered", len(items))
-            for item in items:
-                add(item["url"], item["queries"], "wayback", item.get("wayback_timestamp"))
-        if rss_domains:
-            state = NewsSearchState(getattr(args, "rss_cache_dir", None))
-            progress.set_stage(f"discovery:google_news domains={len(rss_domains)}")
-            for url, origin in search_links(
-                rss_domains, args.query or terms, start, end, getattr(args, "query_period", "quarter"),
-                state=state, progress=progress,
-            ):
-                add(url, (origin,), "google_news")
-                progress.add("rss_candidates")
-            source_reports["google_news"] = {"by_portal": state.report()}
-            logger.info("backfill discovery source=google_news candidates=%s", progress.get("rss_candidates"))
-        failures = 0
-        pages_fetched = 0
-        counts = Counter()
-        source_statuses = defaultdict(Counter)
-        records = {}
-        audit_rows = []
-        with ExitStack() as stack, ThreadPoolExecutor(max_workers=args.workers) as pool:
+        with ExitStack() as stack:
             stack.callback(close_runtimes)
             checkpoint = None
             saved_results = {}
@@ -555,14 +494,156 @@ def run_backfill(args):
                             getattr(args, "archive_include_unmatched", False)]
                 checkpoint = stack.enter_context(BackfillCheckpoint(checkpoint_path, settings))
                 saved_results = checkpoint.completed()
-                for item in checkpoint.saved_candidates():
+
+            def add(url, discoveries, source, timestamp=None, capture_url=None):
+                if allowed_url(url, domains):
+                    key = url_key(url)
+                    candidate_sources[key].add(source)
+                    item = candidates.setdefault(key, (url, set(), set()))
+                    item[1].update(discoveries)
+                    if parse_capture_timestamp(timestamp) is not None:
+                        item[2].add((timestamp, urlunsplit(urlsplit(capture_url or url)._replace(fragment=""))))
+                    dirty_candidates.add(key)
+
+            def flush_candidates():
+                if checkpoint is None or not dirty_candidates:
+                    return
+                items = []
+                for key, (url, discoveries, captures) in candidates.items():
+                    if key in dirty_candidates:
+                        items.append({"url": url, "queries": sorted(discoveries), "captures": sorted(captures),
+                                      "sources": sorted(candidate_sources[key])})
+                checkpoint.save_discovered(items)
+                dirty_candidates.clear()
+
+            completed_units = {}
+            if checkpoint:
+                for item in checkpoint.saved_candidates() + checkpoint.saved_discovered():
                     for source in item["sources"]:
                         add(item["url"], item["queries"], source)
                         for timestamp, original in item["captures"]:
                             add(item["url"], (), source, timestamp, original)
+                completed_units = checkpoint.discovery_units()
+            flush_candidates()
+
+            if "import" in completed_units:
+                source_reports["import"] = {}
+            elif args.search_results:
+                progress.set_stage("discovery:import")
+                source_reports["import"] = {}
+                with args.search_results.open(encoding="utf-8-sig") as source:
+                    for line in source:
+                        if line.strip():
+                            hit = json.loads(line)
+                            add(hit["url"], hit["queries"], "import", hit.get("wayback_timestamp"))
+                            progress.add("import_candidates")
+                flush_candidates()
+                if checkpoint:
+                    checkpoint.save_discovery_unit("import", {})
+                    completed_units["import"] = {}
+            for spec in source_specs:
+                unit_key = f"spec:{spec.domain}"
+                saved_unit = completed_units.get(unit_key)
+                if saved_unit is not None:
+                    source_reports.setdefault(saved_unit["mode"], {"by_portal": {}})["by_portal"][spec.domain] = (
+                        saved_unit["report"]
+                    )
+                    continue
+                progress.set_stage(f"discovery:{spec.discovery_mode} portal={spec.domain}")
+                metrics = Counter()
+                items = discover_for_spec(spec, start, end, metrics=metrics, respect_robots=not ignore_robots)
+                report = {
+                    "status": "complete" if items else "no_results" if metrics["valid_pages"] else "unavailable",
+                    "candidates": len(items), **metrics,
+                }
+                source_reports.setdefault(spec.discovery_mode, {"by_portal": {}})["by_portal"][spec.domain] = report
+                logger.info(
+                    "backfill discovery portal=%s mode=%s candidates=%s requests=%s",
+                    spec.domain, spec.discovery_mode, len(items), metrics["requests"],
+                )
+                progress.add("discovery_portals_done")
+                progress.add("candidates_discovered", len(items))
+                for item in items:
+                    add(item["url"], item["queries"], spec.discovery_mode)
+                flush_candidates()
+                if checkpoint:
+                    payload = {"mode": spec.discovery_mode, "report": report}
+                    checkpoint.save_discovery_unit(unit_key, payload)
+                    completed_units[unit_key] = payload
+            if "wayback" in completed_units:
+                source_reports["wayback"] = {"by_portal": dict(completed_units["wayback"]["by_portal"])}
+            elif wayback_specs:
+                progress.set_stage(f"discovery:wayback portals={len(wayback_specs)}")
+                items, by_portal = discover_wayback(
+                    tuple(spec.domain for spec in wayback_specs), start, end,
+                    {spec.domain: spec.article_regex for spec in wayback_specs},
+                    limit=WAYBACK_CDX_LIMIT,
+                )
+                report = source_reports.setdefault("wayback", {"by_portal": {}})["by_portal"]
+                for spec in wayback_specs:
+                    count = by_portal.get(spec.domain, 0)
+                    report[spec.domain] = {"status": "complete" if count else "no_results", "candidates": count}
+                    logger.info("backfill wayback portal=%s candidates=%s", spec.domain, count)
+                progress.add("candidates_discovered", len(items))
+                for item in items:
+                    add(item["url"], item["queries"], "wayback", item.get("wayback_timestamp"))
+                flush_candidates()
+                if checkpoint:
+                    payload = {"by_portal": dict(report)}
+                    checkpoint.save_discovery_unit("wayback", payload)
+                    completed_units["wayback"] = payload
+            if "google_news" in completed_units:
+                source_reports["google_news"] = {"by_portal": dict(completed_units["google_news"]["by_portal"])}
+            elif rss_domains:
+                state = NewsSearchState(getattr(args, "rss_cache_dir", None))
+                progress.set_stage(f"discovery:google_news domains={len(rss_domains)}")
+                for url, origin in search_links(
+                    rss_domains, args.query or terms, start, end, getattr(args, "query_period", "quarter"),
+                    state=state, progress=progress,
+                ):
+                    add(url, (origin,), "google_news")
+                    progress.add("rss_candidates")
+                rss_report = state.report()
+                source_reports["google_news"] = {"by_portal": rss_report}
+                logger.info("backfill discovery source=google_news candidates=%s", progress.get("rss_candidates"))
+                flush_candidates()
+                if checkpoint:
+                    payload = {"by_portal": rss_report}
+                    checkpoint.save_discovery_unit("google_news", payload)
+                    completed_units["google_news"] = payload
+            failures = 0
+            pages_fetched = 0
+            counts = Counter()
+            source_statuses = defaultdict(Counter)
+            records = {}
+            audit_rows = []
             index_by_portal = defaultdict(Counter)
-            if archive:
-                progress.set_stage(f"discovery:index jobs={len(archive)}")
+            pending_archive = []
+            restored = Counter()
+            for job in archive:
+                domain, day, _, _ = job
+                unit = completed_units.get(f"archive:{domain}:{day.isoformat()}")
+                if unit is None:
+                    pending_archive.append(job)
+                    continue
+                stats = index_by_portal[domain]
+                stats["jobs"] += 1
+                stats["pages_fetched"] += unit["pages"]
+                pages_fetched += unit["pages"]
+                restored["archive_jobs_done"] += 1
+                restored["archive_pages"] += unit["pages"]
+                if unit["links"] is None:
+                    stats["failed_jobs"] += 1
+                    failures += 1
+                    restored["archive_failed_jobs"] += 1
+                    continue
+                stats["candidate_links"] += len(unit["links"])
+                restored["index_candidate_links"] += len(unit["links"])
+                for url, origin in unit["links"].items():
+                    add(url, (origin,), "index")
+            for key, value in restored.items():
+                progress.set(key, value)
+            pool = stack.enter_context(ThreadPoolExecutor(max_workers=args.workers))
 
             def run_job(job):
                 links, pages = archive_links(job, headline_match, ignore_robots=ignore_robots)
@@ -580,26 +661,30 @@ def run_backfill(args):
                     )
                 return links, pages
 
-            for (domain, _, _, _), (links, pages) in zip(archive, pool.map(run_job, archive)):
-                stats = index_by_portal[domain]
-                stats["jobs"] += 1
-                stats["pages_fetched"] += pages
-                pages_fetched += pages
-                if links is None:
-                    stats["failed_jobs"] += 1
-                    failures += 1
-                    continue
-                stats["candidate_links"] += len(links)
-                for url, origin in links.items():
-                    add(url, (origin,), "index")
+            if pending_archive:
+                progress.set_stage(f"discovery:index jobs={len(pending_archive)}")
+                for job, (links, pages) in zip(pending_archive, pool.map(run_job, pending_archive)):
+                    domain, day, _, _ = job
+                    unit_key = f"archive:{domain}:{day.isoformat()}"
+                    payload = {"pages": pages, "links": links}
+                    if checkpoint:
+                        checkpoint.save_discovery_unit(unit_key, payload)
+                        completed_units[unit_key] = payload
+                    stats = index_by_portal[domain]
+                    stats["jobs"] += 1
+                    stats["pages_fetched"] += pages
+                    pages_fetched += pages
+                    if links is None:
+                        stats["failed_jobs"] += 1
+                        failures += 1
+                        continue
+                    stats["candidate_links"] += len(links)
+                    for url, origin in links.items():
+                        add(url, (origin,), "index")
+                    flush_candidates()
             if archive:
                 source_reports["index"] = {"by_portal": dict(index_by_portal)}
-            if checkpoint:
-                checkpoint.save_candidates([
-                    {"url": url, "queries": sorted(discoveries), "captures": sorted(captures),
-                     "sources": sorted(candidate_sources[key])}
-                    for key, (url, discoveries, captures) in candidates.items()
-                ])
+            flush_candidates()
             progress.set("candidates_total", len(candidates))
             progress.set_stage(f"extract candidates={len(candidates)}")
 

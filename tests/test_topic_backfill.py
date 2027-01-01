@@ -424,6 +424,107 @@ class TopicBackfillTests(TestCase):
         topic_backfill.ROBOTS._rules.clear()
         topic_backfill.ROBOTS._last.clear()
 
+    def test_resume_skips_completed_portal_discovery_and_reuses_candidates(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            args = self._args(root, portal=["beritajatim.com"], resume=True)
+            items = [{"url": "https://beritajatim.com/berita/demo", "queries": ["demo"]}]
+            accepted = ("accepted", {
+                "url": "https://beritajatim.com/berita/demo", "topic": "example",
+                "publish_date": "2024-10-20T01:00:00+07:00",
+                "content": "article", "discovery_queries": ["demo"],
+            })
+            with patch.object(topic_backfill, "discover_for_spec", return_value=items), patch.object(
+                topic_backfill, "extract_candidate", return_value=accepted
+            ):
+                first = topic_backfill.run_backfill(args)
+            self.assertEqual(first["candidates"], 1)
+            with patch.object(
+                topic_backfill, "discover_for_spec", side_effect=AssertionError("rediscovered")
+            ) as discover, patch.object(
+                topic_backfill, "extract_candidate", side_effect=AssertionError("refetched")
+            ):
+                second = topic_backfill.run_backfill(args)
+            discover.assert_not_called()
+            self.assertEqual(second["candidates"], 1)
+            self.assertEqual(second["articles"], 1)
+            self.assertEqual(second["discovery_sources"], first["discovery_sources"])
+
+    def test_crash_during_discovery_persists_completed_portal_candidates(self):
+        import sqlite3
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            args = self._args(root, portal=["beritajatim.com", "balipost.com"], resume=True)
+            first_items = [{"url": "https://balipost.com/news/demo", "queries": ["demo"]}]
+            second_items = [{"url": "https://beritajatim.com/berita/demo", "queries": ["demo"]}]
+
+            def discover(spec, start, end, **kwargs):
+                if spec.domain == "balipost.com":
+                    return first_items
+                raise RuntimeError("crash during second portal")
+
+            with patch.object(topic_backfill, "discover_for_spec", side_effect=discover):
+                with self.assertRaises(RuntimeError):
+                    topic_backfill.run_backfill(args)
+            db = sqlite3.connect(root / "out.state" / "backfill.sqlite3")
+            keys = [row[0] for row in db.execute("SELECT key FROM discovered")]
+            db.close()
+            self.assertEqual(keys, ['["balipost.com", "/news/demo", ""]'])
+
+            def accept(item, *args, **kwargs):
+                url = item[0]
+                return "accepted", {
+                    "url": url, "topic": "example", "publish_date": "2024-10-20T01:00:00+07:00",
+                    "content": f"content {url}", "discovery_queries": ["demo"],
+                }
+
+            def discover_resume(spec, start, end, **kwargs):
+                if spec.domain == "balipost.com":
+                    raise AssertionError("rediscovered completed portal")
+                return second_items
+
+            with patch.object(topic_backfill, "discover_for_spec", side_effect=discover_resume) as discover, patch.object(
+                topic_backfill, "extract_candidate", side_effect=accept
+            ):
+                report = topic_backfill.run_backfill(args)
+            self.assertEqual(report["candidates"], 2)
+            self.assertEqual(report["articles"], 2)
+            self.assertEqual(discover.call_count, 1)
+
+    def test_resume_skips_completed_archive_index_jobs(self):
+        archive_url = "https://news.detik.com/indeks?date=10/20/2024&page=1"
+        article_url = "https://news.detik.com/berita/d-123/demo"
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            args = self._args(root, resume=True)
+            index_page = f'<h2><a href="{article_url}">Demo di Jakarta</a></h2>'
+
+            def fetch(url, domains, data=None, ignore_robots=False, ladder=False):
+                if url != archive_url:
+                    raise requests.HTTPError("404")
+                return SimpleNamespace(url=url, content=index_page.encode(), text=index_page)
+
+            accepted = ("accepted", {
+                "url": article_url, "topic": "example", "publish_date": "2024-10-20T01:00:00+07:00",
+                "content": "article", "discovery_queries": [archive_url],
+            })
+            with patch.object(topic_backfill, "fetch_page", side_effect=fetch), patch.object(
+                topic_backfill, "extract_candidate", return_value=accepted
+            ):
+                first = topic_backfill.run_backfill(args)
+            self.assertEqual(first["archive_pages"], 1)
+            with patch.object(
+                topic_backfill, "fetch_page", side_effect=AssertionError("refetched index")
+            ) as get, patch.object(
+                topic_backfill, "extract_candidate", side_effect=AssertionError("refetched article")
+            ):
+                second = topic_backfill.run_backfill(args)
+            get.assert_not_called()
+            self.assertEqual(second["archive_jobs"], 1)
+            self.assertEqual(second["archive_pages"], 1)
+            self.assertEqual(second["articles"], 1)
+            self.assertEqual(second["discovery_sources"]["index"]["by_portal"]["detik.com"]["pages_fetched"], 1)
+
     def test_replay_cannot_redirect_outside_selected_portal(self):
         redirect = requests.Response()
         redirect.status_code = 302
@@ -436,6 +537,27 @@ class TopicBackfillTests(TestCase):
 
 
 class ProgressHeartbeatTests(TestCase):
+    def test_progress_writes_heartbeat_immediately_on_enter(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "run.heartbeat.json"
+            with topic_backfill.Progress(path, interval=60.0):
+                self.assertTrue(path.exists())
+                data = json.loads(path.read_text(encoding="utf-8"))
+                self.assertEqual(data["stage"], "starting")
+
+    def test_import_configures_info_logging_for_run_logs(self):
+        import subprocess
+        import sys
+        root = Path(__file__).resolve().parents[1]
+        code = (
+            "import logging, scripts.topic_backfill; "
+            "root = logging.getLogger(); "
+            "print(root.level <= logging.INFO and bool(root.handlers))"
+        )
+        result = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "True")
+
     def test_heartbeat_thread_writes_snapshot_before_exit(self):
         with TemporaryDirectory() as folder:
             path = Path(folder) / "run.heartbeat.json"

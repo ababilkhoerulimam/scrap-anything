@@ -134,8 +134,11 @@ dated index pages and match the topic against the extracted title and body.
 This can increase the number of article requests substantially.
 
 Use `--resume` on the first run and subsequent runs with the same output and
-topic settings to checkpoint completed article work in `<dataset stem>.state/`.
-Discovery can run again, and failed fetches are eligible for another attempt.
+topic settings to checkpoint completed discovery and article work in
+`<dataset stem>.state/`. Completed discovery portals, archive index jobs, and
+imported sources are skipped on resume, while failed fetches remain eligible
+for another attempt. Each run writes `<dataset stem>.heartbeat.json` and logs
+`backfill stage=` progress lines.
 Use `--audit-out audit.jsonl` to record each candidate's discovery sources,
 fetch attempts, extraction outcome, reuse, and final corpus membership.
 
@@ -492,7 +495,7 @@ scrap-anything/
 │   ├── solopos_archive.py       Solopos Pusat Data listing discovery
 │   ├── topic_backfill.py        Historical discovery and backfill for any topic
 │   └── topic_harvester.py       Topic-agnostic 2-core and 4-core multi-process harvester
-├── tests/                       Comprehensive test suite (718 unit and integration tests)
+├── tests/                       Comprehensive test suite (723 unit and integration tests)
 ├── cli.py                       Unified command line interface
 ├── CLAUDE.md                    Developer guidance and architectural invariants
 ├── doctor.py                    Dependency and channel health diagnostics
@@ -508,7 +511,7 @@ Execute the complete test suite:
 python -m unittest discover tests
 ```
 
-All 718 unit and integration tests must pass before committing changes.
+All 723 unit and integration tests must pass before committing changes.
 
 ## License
 
