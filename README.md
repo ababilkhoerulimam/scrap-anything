@@ -492,7 +492,7 @@ scrap-anything/
 │   ├── solopos_archive.py       Solopos Pusat Data listing discovery
 │   ├── topic_backfill.py        Historical discovery and backfill for any topic
 │   └── topic_harvester.py       Topic-agnostic 2-core and 4-core multi-process harvester
-├── tests/                       Comprehensive test suite (706 unit and integration tests)
+├── tests/                       Comprehensive test suite (711 unit and integration tests)
 ├── cli.py                       Unified command line interface
 ├── CLAUDE.md                    Developer guidance and architectural invariants
 ├── doctor.py                    Dependency and channel health diagnostics
@@ -508,7 +508,7 @@ Execute the complete test suite:
 python -m unittest discover tests
 ```
 
-All 706 unit and integration tests must pass before committing changes.
+All 711 unit and integration tests must pass before committing changes.
 
 ## License
 

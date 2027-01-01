@@ -162,6 +162,7 @@ def main():
     t_backfill.add_argument("--search-results", type=Path, help="Import candidate JSONL with url and queries fields")
     t_backfill.add_argument("--wayback-only", action="store_true", help="Read Wayback captures from --search-results instead of contacting live publishers")
     t_backfill.add_argument("--resume", action="store_true", help="Checkpoint article results and reuse completed URLs on reruns")
+    t_backfill.add_argument("--ignore-robots", action="store_true", help="Skip robots.txt checks during backfill discovery and fetching")
     t_backfill.add_argument("--audit-out", type=Path, help="Write per-URL acquisition, date and extraction outcomes as JSONL")
     t_backfill.add_argument("--workers", type=int, default=6)
     t_backfill.add_argument("--output", "-o", type=Path)

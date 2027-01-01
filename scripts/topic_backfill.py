@@ -161,14 +161,14 @@ def _rate_limit_rps(domains):
     return max((_RATE_LIMITS.get(domain, 0.0) for domain in domains), default=0.0)
 
 
-def fetch_page(url, domains, data=None, *, replay=False):
+def fetch_page(url, domains, data=None, *, replay=False, ignore_robots=False):
     """Check redirect targets before sending requests to them."""
     for _ in range(5):
         capture = replay_capture(url) if replay else None
         original_url = capture[0] if capture else url
         if (replay and capture is None) or not allowed_url(original_url, domains):
             raise ValueError("URL outside selected portals")
-        if not replay and not ROBOTS.wait(original_url, _rate_limit_rps(domains)):
+        if not replay and not ignore_robots and not ROBOTS.wait(original_url, _rate_limit_rps(domains)):
             raise ValueError("Blocked by robots.txt")
         if data is None:
             response = requests.get(url, timeout=(5, 12), allow_redirects=False, headers=BROWSER_HEADERS)
@@ -194,10 +194,14 @@ def archive_jobs(domains, start, end, registry, pages=None):
             yield domain, day, spec, cap
 
 
-def archive_links(job, keywords, fetcher=None):
+def archive_links(job, keywords, fetcher=None, *, ignore_robots=False):
     """Collect article links until the index stops yielding new article URLs."""
     domain, day, spec, cap = job
-    fetch = fetcher or fetch_page
+    if fetcher is not None:
+        fetch = fetcher
+    else:
+        def fetch(url, domains, data=None):
+            return fetch_page(url, domains, data, ignore_robots=ignore_robots)
     collected = {}
     seen = set()
     pages_fetched = 0
@@ -342,7 +346,8 @@ def extract_article(response, url, discoveries, domains, keywords, start, end, t
     return "accepted", row
 
 
-def extract_candidate(item, domains, keywords, start, end, topic, wayback_only=False, *, evidence=None):
+def extract_candidate(item, domains, keywords, start, end, topic, wayback_only=False, *, evidence=None,
+                      ignore_robots=False):
     url, discoveries, captures = item
     status = "fetch_failed"
     def extract(stage, response, article_url, capture=None):
@@ -359,7 +364,7 @@ def extract_candidate(item, domains, keywords, start, end, topic, wayback_only=F
 
     if not wayback_only:
         try:
-            response = fetch_page(url, domains)
+            response = fetch_page(url, domains, ignore_robots=ignore_robots)
         except (requests.RequestException, ValueError) as exc:
             if evidence is not None:
                 evidence.setdefault("attempts", []).append(fetch_error(exc, "live", url))
@@ -410,6 +415,7 @@ def run_backfill(args):
     registry = load_archive_registry()
     enabled_domains = tuple(domain for domain in domains if domain not in registry or registry[domain].allows_discovery)
     wayback_only = getattr(args, "wayback_only", False)
+    ignore_robots = getattr(args, "ignore_robots", False)
     archive_enabled = not args.no_archive and not wayback_only
     archive_coverage = {}
     skipped_days = 0
@@ -481,7 +487,7 @@ def run_backfill(args):
         for spec in source_specs:
             progress.set_stage(f"discovery:{spec.discovery_mode} portal={spec.domain}")
             metrics = Counter()
-            items = discover_for_spec(spec, start, end, metrics=metrics)
+            items = discover_for_spec(spec, start, end, metrics=metrics, respect_robots=not ignore_robots)
             source_reports.setdefault(spec.discovery_mode, {"by_portal": {}})["by_portal"][spec.domain] = {
                 "status": "complete" if items else "no_results" if metrics["valid_pages"] else "unavailable",
                 "candidates": len(items), **metrics,
@@ -544,7 +550,7 @@ def run_backfill(args):
                 progress.set_stage(f"discovery:index jobs={len(archive)}")
 
             def run_job(job):
-                links, pages = archive_links(job, headline_match)
+                links, pages = archive_links(job, headline_match, ignore_robots=ignore_robots)
                 done = progress.add("archive_jobs_done")
                 progress.add("archive_pages", pages)
                 if links is None:
@@ -589,7 +595,10 @@ def run_backfill(args):
                     return signature, status, row, evidence, True
                 evidence = {"fetched": False, "extracted": False}
                 options = {"evidence": evidence} if audit_out or checkpoint else {}
-                status, row = extract_candidate(item, domains, keywords, start, end, topic, wayback_only, **options)
+                status, row = extract_candidate(
+                    item, domains, keywords, start, end, topic, wayback_only,
+                    ignore_robots=ignore_robots, **options,
+                )
                 return signature, status, row, evidence, False
 
             def process_and_count(item):

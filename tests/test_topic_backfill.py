@@ -97,7 +97,7 @@ class TopicBackfillTests(TestCase):
                 old_url: header.format("2024-10-19T10:00:00+07:00") + "<title>Prabowo di Jakarta</title>",
             }
 
-            def fetch(url, domains, data=None):
+            def fetch(url, domains, data=None, ignore_robots=False):
                 self.assertEqual(domains, ("detik.com",))
                 if url not in pages:
                     raise requests.HTTPError("404")
@@ -320,6 +320,41 @@ class TopicBackfillTests(TestCase):
         self.assertEqual(get.call_count, 1)
         pause.assert_not_called()
         topic_backfill.ROBOTS._rules.clear()
+
+    def test_fetch_page_ignore_robots_skips_robots_check(self):
+        page = requests.Response()
+        page.status_code = 200
+        page._content = b"<html></html>"
+        with patch.object(topic_backfill.requests, "get", return_value=page) as get, patch.object(
+            topic_backfill, "ROBOTS"
+        ) as robots:
+            response = topic_backfill.fetch_page(
+                "https://example.com/indeks?page=1", ("example.com",), ignore_robots=True,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(get.call_count, 1)
+        robots.wait.assert_not_called()
+
+    def test_archive_links_forwards_ignore_robots_to_fetch_page(self):
+        spec = topic_backfill.load_archive_registry()["detik.com"]
+        day = date(2019, 4, 17)
+        url = spec.page_url(day, 1)
+        body = '<h2><a href="/berita/d-2/demo">Demo mahasiswa</a></h2>'
+        with patch.object(
+            topic_backfill, "fetch_page", return_value=SimpleNamespace(url=url, content=body.encode()),
+        ) as get:
+            topic_backfill.archive_links(
+                ("detik.com", day, spec, 1), topic_backfill.re.compile("demo", topic_backfill.re.I),
+                ignore_robots=True,
+            )
+        self.assertTrue(get.call_args.kwargs.get("ignore_robots"))
+
+    def test_run_backfill_forwards_ignore_robots_to_discovery(self):
+        with TemporaryDirectory() as folder:
+            args = self._args(Path(folder), portal=["beritajatim.com"], ignore_robots=True)
+            with patch.object(topic_backfill, "discover_for_spec", return_value=[]) as discover:
+                topic_backfill.run_backfill(args)
+            self.assertIs(discover.call_args.kwargs.get("respect_robots"), False)
 
     def test_fetch_page_paces_requests_with_registry_rate_limit(self):
         from processors import discovery_sources

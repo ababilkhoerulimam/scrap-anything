@@ -134,6 +134,24 @@ class WordPressDiscoveryTests(TestCase):
         self.assertEqual(calls, ["https://news.example/robots.txt"])
         self.assertEqual(metrics["robots_disallowed"], 1)
 
+    def test_respect_robots_false_skips_robots_request(self):
+        calls = []
+
+        def fetcher(url):
+            calls.append(url)
+            if url.endswith("/robots.txt"):
+                raise AssertionError("robots request sent")
+            if url.endswith("/wp-json/"):
+                return 200, _json_body({"routes": {"/wp/v2/posts": {}}}), {}
+            return 200, _json_body([{"link": "https://news.example/berita/1"}]), {}
+
+        items = sources.discover_wordpress(
+            "news.example", date(2025, 1, 1), date(2025, 1, 31), per_page=1,
+            fetcher=fetcher, respect_robots=False,
+        )
+        self.assertEqual([item["url"] for item in items], ["https://news.example/berita/1"])
+        self.assertNotIn("https://news.example/robots.txt", calls)
+
 
 class SitemapDiscoveryTests(TestCase):
     def test_truncated_gzip_does_not_stop_next_sitemap(self):
@@ -183,6 +201,24 @@ class SitemapDiscoveryTests(TestCase):
         self.assertEqual([i["url"] for i in items], ["https://news.example/berita/2025/01/06/mbg"])
         self.assertEqual(items[0]["date_hint"], "2025-01-06")
         self.assertLess(calls.index(child), calls.index(old_child))
+
+    def test_respect_robots_false_skips_robots_request(self):
+        calls = []
+
+        def fetcher(url):
+            calls.append(url)
+            if url.endswith("/robots.txt"):
+                raise AssertionError("robots request sent")
+            if url.endswith("/sitemap.xml"):
+                return 200, b"<urlset><url><loc>https://news.example/berita/1</loc></url></urlset>", {}
+            return 404, b"", {}
+
+        items = sources.discover_sitemap(
+            "news.example", date(2025, 1, 1), date(2025, 1, 31), sitemap_url="https://news.example/sitemap.xml",
+            max_sitemaps=1, fetcher=fetcher, respect_robots=False,
+        )
+        self.assertEqual([item["url"] for item in items], ["https://news.example/berita/1"])
+        self.assertNotIn("https://news.example/robots.txt", calls)
 
     def test_respects_max_sitemaps(self):
         calls = []

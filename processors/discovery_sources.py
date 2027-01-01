@@ -214,12 +214,13 @@ def discover_wordpress(
     timeout: float = 15.0,
     fetcher: Optional[Fetcher] = None,
     metrics: Optional[Counter] = None,
+    respect_robots: bool = True,
 ) -> List[Dict[str, Any]]:
     """Enumerates every public post in [start, end] through WP REST pagination."""
     domain = domain.strip().lower().removeprefix("www.")
     metrics = metrics if metrics is not None else Counter()
     fetch = fetcher or _default_fetcher(timeout)
-    policy = _robots_policy(fetch, metrics)
+    policy = _robots_policy(fetch, metrics) if respect_robots else None
     base = (wp_api_base or f"https://{domain}/wp-json/").rstrip("/") + "/"
     res = _fetch(fetch, base, metrics, policy=policy, domain=domain)
     if res is None or res[0] != 200:
@@ -324,18 +325,20 @@ def discover_sitemap(
     timeout: float = 15.0,
     fetcher: Optional[Fetcher] = None,
     metrics: Optional[Counter] = None,
+    respect_robots: bool = True,
 ) -> List[Dict[str, Any]]:
     """Crawls a portal's sitemap index and returns article candidates in range."""
     domain = domain.strip().lower().removeprefix("www.")
     metrics = metrics if metrics is not None else Counter()
     fetch = fetcher or _default_fetcher(timeout)
-    policy = _robots_policy(fetch, metrics)
+    policy = _robots_policy(fetch, metrics) if respect_robots else None
     seeds: List[str] = []
     if sitemap_url:
         seeds.append(sitemap_url)
-    _, robots = policy.parser(f"https://{domain}")
-    for sitemap in robots.site_maps() or []:
-        seeds.append(sitemap.strip())
+    if policy is not None:
+        _, robots = policy.parser(f"https://{domain}")
+        for sitemap in robots.site_maps() or []:
+            seeds.append(sitemap.strip())
     seeds.extend(f"https://{domain}{path}" for path in SITEMAP_PATHS)
     queue = deque((url, 0) for url in dict.fromkeys(seeds) if _allowed(url, domain))
     seen_sitemaps = set()
@@ -417,6 +420,7 @@ def discover_for_spec(
     max_candidates: Optional[int] = None,
     max_sitemaps: Optional[int] = None,
     metrics: Optional[Counter] = None,
+    respect_robots: bool = True,
 ) -> List[Dict[str, Any]]:
     """Dispatches a registry entry to its configured non-index discovery source."""
     if not spec.allows_discovery:
@@ -429,6 +433,7 @@ def discover_for_spec(
             article_regex=spec.article_regex,
             max_pages=spec.max_pages, max_candidates=max_candidates,
             delay=pace, timeout=timeout, fetcher=fetcher, metrics=metrics,
+            respect_robots=respect_robots,
         )
     if spec.discovery_mode == "sitemap":
         return discover_sitemap(
@@ -438,5 +443,6 @@ def discover_for_spec(
             max_sitemaps=min(spec.max_pages, max_sitemaps) if max_sitemaps is not None else spec.max_pages,
             max_candidates=max_candidates,
             delay=pace, timeout=timeout, fetcher=fetcher, metrics=metrics,
+            respect_robots=respect_robots,
         )
     return []

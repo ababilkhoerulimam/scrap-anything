@@ -125,7 +125,7 @@ class ArchivePaginationTests(unittest.TestCase):
         }
         calls = []
 
-        def fake_fetch(url, domains, data=None):
+        def fake_fetch(url, domains, data=None, ignore_robots=False):
             calls.append(url)
             return SimpleNamespace(content=pages[url].encode(), url=url)
 
@@ -175,7 +175,7 @@ class ArchivePaginationTests(unittest.TestCase):
         job = ("example.com", date(2026, 12, 20), spec, 1)
         captured = {}
 
-        def fake_fetch(url, domains, data=None):
+        def fake_fetch(url, domains, data=None, ignore_robots=False):
             captured["url"], captured["data"] = url, data
             return SimpleNamespace(content=b"<html></html>", url=url)
 
