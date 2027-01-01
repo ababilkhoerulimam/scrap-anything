@@ -2,6 +2,7 @@ from datetime import date
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
@@ -262,6 +263,21 @@ class TopicBackfillTests(TestCase):
             )
         self.assertEqual(status, "date_missing_or_outside_range")
 
+    def test_run_backfill_writes_heartbeat_with_final_counters(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            args = self._args(root, portal=["beritajatim.com"])
+            with patch.object(topic_backfill, "discover_for_spec", return_value=[]):
+                with self.assertLogs("topic_backfill", level="INFO") as logs:
+                    topic_backfill.run_backfill(args)
+            heartbeat = json.loads((root / "out.heartbeat.json").read_text(encoding="utf-8"))
+            self.assertEqual(heartbeat["stage"], "done")
+            self.assertEqual(heartbeat["counters"]["source_specs"], 1)
+            self.assertEqual(heartbeat["counters"]["articles"], 0)
+            self.assertIn("pid", heartbeat)
+            self.assertGreaterEqual(heartbeat["elapsed_seconds"], 0)
+            self.assertTrue(any("backfill stage=done" in line for line in logs.output))
+
     def test_wayback_mode_portal_is_routed_to_cdx_discovery(self):
         from collections import Counter
         with TemporaryDirectory() as folder:
@@ -335,3 +351,32 @@ class TopicBackfillTests(TestCase):
             with self.assertRaises(ValueError):
                 topic_backfill.fetch_page(url, ("kompas.com",), replay=True)
         self.assertEqual(get.call_count, 1)
+
+
+class ProgressHeartbeatTests(TestCase):
+    def test_heartbeat_thread_writes_snapshot_before_exit(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "run.heartbeat.json"
+            with topic_backfill.Progress(path, interval=0.05) as progress:
+                with self.assertLogs("topic_backfill", level="INFO"):
+                    progress.set_stage("extract")
+                progress.add("extract_done", 2)
+                progress.set("articles", 1)
+                for _ in range(20):
+                    if path.exists():
+                        break
+                    time.sleep(0.02)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(data["stage"], "extract")
+            self.assertEqual(data["counters"], {"extract_done": 2, "articles": 1})
+            self.assertIn("pid", data)
+            self.assertGreaterEqual(data["elapsed_seconds"], 0)
+
+    def test_failure_marks_stage_and_stops_heartbeat(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "run.heartbeat.json"
+            with self.assertRaises(RuntimeError):
+                with topic_backfill.Progress(path, interval=0.05):
+                    raise RuntimeError("boom")
+            data = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(data["stage"], "failed:RuntimeError")

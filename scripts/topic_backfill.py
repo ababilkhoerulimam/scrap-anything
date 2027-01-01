@@ -5,9 +5,14 @@ from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 import json
+import logging
+import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
+import threading
+from time import monotonic
+from typing import Any, Dict, Optional
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
@@ -49,6 +54,82 @@ ANTARA_DATELINE = re.compile(
     r"(\d{1,2})\s+(" + "|".join(INDONESIAN_MONTHS) + r")\s+(\d{4})\s+(\d{2}):(\d{2})\s+WIB",
     re.I,
 )
+
+logger = logging.getLogger("topic_backfill")
+
+HEARTBEAT_INTERVAL = 10.0
+PROGRESS_EVERY_JOBS = 25
+PROGRESS_EVERY_EXTRACTS = 50
+
+
+class Progress:
+    """Logs stage changes and writes a heartbeat JSON while a backfill runs."""
+
+    def __init__(self, path: Path, interval: float = HEARTBEAT_INTERVAL):
+        self.path = Path(path)
+        self.interval = interval
+        self._lock = threading.Lock()
+        self._counters: Dict[str, int] = {}
+        self._stage = "starting"
+        self._started = monotonic()
+        self._stop_event = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def __enter__(self) -> "Progress":
+        self._thread = threading.Thread(target=self._run, name="backfill-heartbeat", daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is not None:
+            self._stage = f"failed:{exc_type.__name__}"
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        self._write()
+
+    def set_stage(self, stage: str) -> None:
+        with self._lock:
+            self._stage = stage
+        logger.info("backfill stage=%s", stage)
+        self._write()
+
+    def add(self, key: str, amount: int = 1) -> int:
+        with self._lock:
+            value = self._counters.get(key, 0) + amount
+            self._counters[key] = value
+            return value
+
+    def set(self, key: str, value: int) -> None:
+        with self._lock:
+            self._counters[key] = value
+
+    def get(self, key: str) -> int:
+        with self._lock:
+            return self._counters.get(key, 0)
+
+    def snapshot(self) -> Dict[str, Any]:
+        with self._lock:
+            return {
+                "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "pid": os.getpid(),
+                "stage": self._stage,
+                "elapsed_seconds": round(monotonic() - self._started, 1),
+                "counters": dict(self._counters),
+            }
+
+    def _write(self) -> None:
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            tmp.write_text(json.dumps(self.snapshot()), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            logger.debug("heartbeat_write_failed path=%s", self.path)
+
+    def _run(self) -> None:
+        while not self._stop_event.wait(self.interval):
+            self._write()
 
 
 def allowed_url(url, domains):
@@ -148,9 +229,12 @@ def archive_links(job, keywords, fetcher=None):
     return collected, pages_fetched
 
 
-def search_links(domains, queries, start, end, period="quarter", state=None):
+def search_links(domains, queries, start, end, period="quarter", state=None, progress=None):
     """Yields (url, provenance) from Google News RSS, sharded to avoid the 100-hit cap."""
     for window_start, window_end in search_windows(start, end, period):
+        if progress is not None:
+            progress.add("rss_windows")
+            progress.set_stage(f"discovery:google_news window={window_start}..{window_end}")
         results = search_google_news(domains, queries, window_start, window_end, state=state)
         for item in results:
             yield item["url"], item["provenance"]
@@ -366,175 +450,234 @@ def run_backfill(args):
         protected_paths.add(args.search_results.resolve())
     if audit_out and audit_out.resolve() in protected_paths:
         raise ValueError("Audit output must differ from the dataset, report, checkpoint and input manifest")
-    candidates = {}
-    candidate_sources = defaultdict(set)
-    source_reports = {}
+    with Progress(output.with_suffix(".heartbeat.json")) as progress:
+        progress.set("archive_jobs_total", len(archive))
+        progress.set("source_specs", len(source_specs))
+        progress.set("wayback_specs", len(wayback_specs))
+        progress.set("rss_domains", len(rss_domains))
+        progress.set_stage("discovery:start")
+        candidates = {}
+        candidate_sources = defaultdict(set)
+        source_reports = {}
 
-    def add(url, discoveries, source, timestamp=None, capture_url=None):
-        if allowed_url(url, domains):
-            key = url_key(url)
-            candidate_sources[key].add(source)
-            item = candidates.setdefault(key, (url, set(), set()))
-            item[1].update(discoveries)
-            if parse_capture_timestamp(timestamp) is not None:
-                item[2].add((timestamp, urlunsplit(urlsplit(capture_url or url)._replace(fragment=""))))
+        def add(url, discoveries, source, timestamp=None, capture_url=None):
+            if allowed_url(url, domains):
+                key = url_key(url)
+                candidate_sources[key].add(source)
+                item = candidates.setdefault(key, (url, set(), set()))
+                item[1].update(discoveries)
+                if parse_capture_timestamp(timestamp) is not None:
+                    item[2].add((timestamp, urlunsplit(urlsplit(capture_url or url)._replace(fragment=""))))
 
-    if args.search_results:
-        source_reports["import"] = {}
-        with args.search_results.open(encoding="utf-8-sig") as source:
-            for line in source:
-                if line.strip():
-                    hit = json.loads(line)
-                    add(hit["url"], hit["queries"], "import", hit.get("wayback_timestamp"))
-    for spec in source_specs:
-        metrics = Counter()
-        items = discover_for_spec(spec, start, end, metrics=metrics)
-        source_reports.setdefault(spec.discovery_mode, {"by_portal": {}})["by_portal"][spec.domain] = {
-            "status": "complete" if items else "no_results" if metrics["valid_pages"] else "unavailable",
-            "candidates": len(items), **metrics,
-        }
-        for item in items:
-            add(item["url"], item["queries"], spec.discovery_mode)
-    if wayback_specs:
-        items, by_portal = discover_wayback(
-            tuple(spec.domain for spec in wayback_specs), start, end,
-            {spec.domain: spec.article_regex for spec in wayback_specs},
-            limit=WAYBACK_CDX_LIMIT,
-        )
-        report = source_reports.setdefault("wayback", {"by_portal": {}})["by_portal"]
-        for spec in wayback_specs:
-            count = by_portal.get(spec.domain, 0)
-            report[spec.domain] = {"status": "complete" if count else "no_results", "candidates": count}
-        for item in items:
-            add(item["url"], item["queries"], "wayback", item.get("wayback_timestamp"))
-    if rss_domains:
-        state = NewsSearchState(getattr(args, "rss_cache_dir", None))
-        for url, origin in search_links(
-            rss_domains, args.query or terms, start, end, getattr(args, "query_period", "quarter"),
-            state=state,
-        ):
-            add(url, (origin,), "google_news")
-        source_reports["google_news"] = {"by_portal": state.report()}
-    failures = 0
-    pages_fetched = 0
-    counts = Counter()
-    source_statuses = defaultdict(Counter)
-    records = {}
-    audit_rows = []
-    with ExitStack() as stack, ThreadPoolExecutor(max_workers=args.workers) as pool:
-        checkpoint = None
-        saved_results = {}
-        if resume:
-            settings = [1, topic, str(start), str(end), domains, terms, wayback_only,
-                        getattr(args, "archive_include_unmatched", False)]
-            checkpoint = stack.enter_context(BackfillCheckpoint(checkpoint_path, settings))
-            saved_results = checkpoint.completed()
-            for item in checkpoint.saved_candidates():
-                for source in item["sources"]:
-                    add(item["url"], item["queries"], source)
-                    for timestamp, original in item["captures"]:
-                        add(item["url"], (), source, timestamp, original)
-        index_by_portal = defaultdict(Counter)
-        for (domain, _, _, _), (links, pages) in zip(archive, pool.map(lambda job: archive_links(job, headline_match), archive)):
-            stats = index_by_portal[domain]
-            stats["jobs"] += 1
-            stats["pages_fetched"] += pages
-            pages_fetched += pages
-            if links is None:
-                stats["failed_jobs"] += 1
-                failures += 1
-                continue
-            stats["candidate_links"] += len(links)
-            for url, origin in links.items():
-                add(url, (origin,), "index")
-        if archive:
-            source_reports["index"] = {"by_portal": dict(index_by_portal)}
-        if checkpoint:
-            checkpoint.save_candidates([
-                {"url": url, "queries": sorted(discoveries), "captures": sorted(captures),
-                 "sources": sorted(candidate_sources[key])}
-                for key, (url, discoveries, captures) in candidates.items()
-            ])
+        if args.search_results:
+            progress.set_stage("discovery:import")
+            source_reports["import"] = {}
+            with args.search_results.open(encoding="utf-8-sig") as source:
+                for line in source:
+                    if line.strip():
+                        hit = json.loads(line)
+                        add(hit["url"], hit["queries"], "import", hit.get("wayback_timestamp"))
+                        progress.add("import_candidates")
+        for spec in source_specs:
+            progress.set_stage(f"discovery:{spec.discovery_mode} portal={spec.domain}")
+            metrics = Counter()
+            items = discover_for_spec(spec, start, end, metrics=metrics)
+            source_reports.setdefault(spec.discovery_mode, {"by_portal": {}})["by_portal"][spec.domain] = {
+                "status": "complete" if items else "no_results" if metrics["valid_pages"] else "unavailable",
+                "candidates": len(items), **metrics,
+            }
+            logger.info(
+                "backfill discovery portal=%s mode=%s candidates=%s requests=%s",
+                spec.domain, spec.discovery_mode, len(items), metrics["requests"],
+            )
+            progress.add("discovery_portals_done")
+            progress.add("candidates_discovered", len(items))
+            for item in items:
+                add(item["url"], item["queries"], spec.discovery_mode)
+        if wayback_specs:
+            progress.set_stage(f"discovery:wayback portals={len(wayback_specs)}")
+            items, by_portal = discover_wayback(
+                tuple(spec.domain for spec in wayback_specs), start, end,
+                {spec.domain: spec.article_regex for spec in wayback_specs},
+                limit=WAYBACK_CDX_LIMIT,
+            )
+            report = source_reports.setdefault("wayback", {"by_portal": {}})["by_portal"]
+            for spec in wayback_specs:
+                count = by_portal.get(spec.domain, 0)
+                report[spec.domain] = {"status": "complete" if count else "no_results", "candidates": count}
+                logger.info("backfill wayback portal=%s candidates=%s", spec.domain, count)
+            progress.add("candidates_discovered", len(items))
+            for item in items:
+                add(item["url"], item["queries"], "wayback", item.get("wayback_timestamp"))
+        if rss_domains:
+            state = NewsSearchState(getattr(args, "rss_cache_dir", None))
+            progress.set_stage(f"discovery:google_news domains={len(rss_domains)}")
+            for url, origin in search_links(
+                rss_domains, args.query or terms, start, end, getattr(args, "query_period", "quarter"),
+                state=state, progress=progress,
+            ):
+                add(url, (origin,), "google_news")
+                progress.add("rss_candidates")
+            source_reports["google_news"] = {"by_portal": state.report()}
+            logger.info("backfill discovery source=google_news candidates=%s", progress.get("rss_candidates"))
+        failures = 0
+        pages_fetched = 0
+        counts = Counter()
+        source_statuses = defaultdict(Counter)
+        records = {}
+        audit_rows = []
+        with ExitStack() as stack, ThreadPoolExecutor(max_workers=args.workers) as pool:
+            checkpoint = None
+            saved_results = {}
+            if resume:
+                settings = [1, topic, str(start), str(end), domains, terms, wayback_only,
+                            getattr(args, "archive_include_unmatched", False)]
+                checkpoint = stack.enter_context(BackfillCheckpoint(checkpoint_path, settings))
+                saved_results = checkpoint.completed()
+                for item in checkpoint.saved_candidates():
+                    for source in item["sources"]:
+                        add(item["url"], item["queries"], source)
+                        for timestamp, original in item["captures"]:
+                            add(item["url"], (), source, timestamp, original)
+            index_by_portal = defaultdict(Counter)
+            if archive:
+                progress.set_stage(f"discovery:index jobs={len(archive)}")
 
-        def process(item):
-            signature = checkpoint.signature(item) if checkpoint else None
-            if signature in saved_results:
-                status, row, evidence = saved_results[signature]
-                return signature, status, row, evidence, True
-            evidence = {"fetched": False, "extracted": False}
-            options = {"evidence": evidence} if audit_out or checkpoint else {}
-            status, row = extract_candidate(item, domains, keywords, start, end, topic, wayback_only, **options)
-            return signature, status, row, evidence, False
+            def run_job(job):
+                links, pages = archive_links(job, headline_match)
+                done = progress.add("archive_jobs_done")
+                progress.add("archive_pages", pages)
+                if links is None:
+                    progress.add("archive_failed_jobs")
+                else:
+                    progress.add("index_candidate_links", len(links))
+                if done % PROGRESS_EVERY_JOBS == 0 or done == len(archive):
+                    logger.info(
+                        "backfill index progress jobs=%s/%s pages=%s candidates=%s failures=%s",
+                        done, len(archive), progress.get("archive_pages"),
+                        progress.get("index_candidate_links"), progress.get("archive_failed_jobs"),
+                    )
+                return links, pages
 
-        results = pool.map(process, candidates.values())
-        if output.exists():
-            with output.open(encoding="utf-8") as previous:
-                for line in previous:
-                    row = json.loads(line)
-                    if row.get("topic") != topic or not start <= isoparse(row["publish_date"]).date() <= end:
-                        raise ValueError(f"Existing output belongs to another topic or date range: {output}")
-                    records[url_key(row["url"])] = row
-        for candidate_key, (signature, status, row, evidence, reused) in zip(candidates, results):
-            if checkpoint and not reused:
-                checkpoint.save_result(signature, status, row, evidence)
-            counts[status] += 1
-            for source in candidate_sources[candidate_key]:
-                source_statuses[source][status] += 1
-            if row:
-                row["discovery_queries"] = sorted(set(row.get("discovery_queries", [])) | candidates[candidate_key][1])
-                key = url_key(row["url"])
-                old = records.get(key, {})
-                row["discovery_queries"] = sorted(set(old.get("discovery_queries", [])) | set(row["discovery_queries"]))
-                records[key] = row
-            if audit_out:
-                audit_rows.append({"url": candidates[candidate_key][0], "status": status, "reused": reused,
-                                   "sources": sorted(candidate_sources[candidate_key]), **evidence})
+            for (domain, _, _, _), (links, pages) in zip(archive, pool.map(run_job, archive)):
+                stats = index_by_portal[domain]
+                stats["jobs"] += 1
+                stats["pages_fetched"] += pages
+                pages_fetched += pages
+                if links is None:
+                    stats["failed_jobs"] += 1
+                    failures += 1
+                    continue
+                stats["candidate_links"] += len(links)
+                for url, origin in links.items():
+                    add(url, (origin,), "index")
+            if archive:
+                source_reports["index"] = {"by_portal": dict(index_by_portal)}
+            if checkpoint:
+                checkpoint.save_candidates([
+                    {"url": url, "queries": sorted(discoveries), "captures": sorted(captures),
+                     "sources": sorted(candidate_sources[key])}
+                    for key, (url, discoveries, captures) in candidates.items()
+                ])
+            progress.set("candidates_total", len(candidates))
+            progress.set_stage(f"extract candidates={len(candidates)}")
 
-    output.parent.mkdir(parents=True, exist_ok=True)
-    content_index = {}
-    for row in sorted(records.values(), key=lambda row: (row["publish_date"], row["url"])):
-        digest = content_key(row["content"])
-        first = content_index.setdefault(digest, row)
-        first["discovery_queries"] = sorted(
-            set(first.get("discovery_queries", [])) | set(row.get("discovery_queries", []))
-        )
-    with TemporaryDirectory(dir=output.parent) as directory:
-        staged = Path(directory) / output.name
-        with staged.open("w", encoding="utf-8") as target:
-            for row in content_index.values():
-                print(json.dumps(row, ensure_ascii=False), file=target)
-        staged.replace(output)
-    if audit_out:
-        in_corpus = {url_key(row["url"]) for row in content_index.values()}
-        audit_out.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=audit_out.parent) as directory:
-            staged = Path(directory) / audit_out.name
+            def process(item):
+                signature = checkpoint.signature(item) if checkpoint else None
+                if signature in saved_results:
+                    status, row, evidence = saved_results[signature]
+                    return signature, status, row, evidence, True
+                evidence = {"fetched": False, "extracted": False}
+                options = {"evidence": evidence} if audit_out or checkpoint else {}
+                status, row = extract_candidate(item, domains, keywords, start, end, topic, wayback_only, **options)
+                return signature, status, row, evidence, False
+
+            def process_and_count(item):
+                result = process(item)
+                done = progress.add("extract_done")
+                progress.add(f"extract_{result[1]}")
+                if result[4]:
+                    progress.add("extract_reused")
+                if done % PROGRESS_EVERY_EXTRACTS == 0 or done == len(candidates):
+                    logger.info(
+                        "backfill extract progress done=%s/%s accepted=%s reused=%s",
+                        done, len(candidates), progress.get("extract_accepted"), progress.get("extract_reused"),
+                    )
+                return result
+
+            results = pool.map(process_and_count, candidates.values())
+            if output.exists():
+                with output.open(encoding="utf-8") as previous:
+                    for line in previous:
+                        row = json.loads(line)
+                        if row.get("topic") != topic or not start <= isoparse(row["publish_date"]).date() <= end:
+                            raise ValueError(f"Existing output belongs to another topic or date range: {output}")
+                        records[url_key(row["url"])] = row
+            for candidate_key, (signature, status, row, evidence, reused) in zip(candidates, results):
+                if checkpoint and not reused:
+                    checkpoint.save_result(signature, status, row, evidence)
+                counts[status] += 1
+                for source in candidate_sources[candidate_key]:
+                    source_statuses[source][status] += 1
+                if row:
+                    row["discovery_queries"] = sorted(set(row.get("discovery_queries", [])) | candidates[candidate_key][1])
+                    key = url_key(row["url"])
+                    old = records.get(key, {})
+                    row["discovery_queries"] = sorted(set(old.get("discovery_queries", [])) | set(row["discovery_queries"]))
+                    records[key] = row
+                if audit_out:
+                    audit_rows.append({"url": candidates[candidate_key][0], "status": status, "reused": reused,
+                                       "sources": sorted(candidate_sources[candidate_key]), **evidence})
+
+        progress.set_stage("write")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        content_index = {}
+        for row in sorted(records.values(), key=lambda row: (row["publish_date"], row["url"])):
+            digest = content_key(row["content"])
+            first = content_index.setdefault(digest, row)
+            first["discovery_queries"] = sorted(
+                set(first.get("discovery_queries", [])) | set(row.get("discovery_queries", []))
+            )
+        with TemporaryDirectory(dir=output.parent) as directory:
+            staged = Path(directory) / output.name
             with staged.open("w", encoding="utf-8") as target:
-                for row in audit_rows:
-                    row["in_corpus"] = row["status"] == "accepted" and url_key(
-                        row.get("canonical_url", row["url"])
-                    ) in in_corpus
-                    if row["status"] == "accepted":
-                        row["corpus_status"] = "retained" if row["in_corpus"] else "duplicate_body"
+                for row in content_index.values():
                     print(json.dumps(row, ensure_ascii=False), file=target)
-            staged.replace(audit_out)
-    by_source = Counter(source for sources in candidate_sources.values() for source in sources)
-    for source, report in source_reports.items():
-        report["unique_candidates"] = by_source[source]
-        report["article_status"] = dict(source_statuses[source])
-    write_report(
-        output, start.isoformat(), end.isoformat(),
-        extra={
-            "archive_coverage": archive_coverage,
-            "archive_days_skipped": skipped_days,
-            "article_status": dict(counts),
-            "discovery_sources": source_reports,
-        },
-    )
-    print(f"backfill articles={len(content_index)} | candidates={len(candidates)} | archive_jobs={len(archive)} | skipped_days={skipped_days}")
-    return {"output": str(output), "articles": len(content_index), "candidates": len(candidates),
-            "archive_jobs": len(archive), "archive_pages": pages_fetched,
-            "archive_failures": failures, "article_status": dict(counts),
-            "archive_coverage": archive_coverage, "archive_days_skipped": skipped_days,
-            "discovery_sources": source_reports,
-            "report": str(output.with_suffix(".report.json"))}
+            staged.replace(output)
+        if audit_out:
+            in_corpus = {url_key(row["url"]) for row in content_index.values()}
+            audit_out.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=audit_out.parent) as directory:
+                staged = Path(directory) / audit_out.name
+                with staged.open("w", encoding="utf-8") as target:
+                    for row in audit_rows:
+                        row["in_corpus"] = row["status"] == "accepted" and url_key(
+                            row.get("canonical_url", row["url"])
+                        ) in in_corpus
+                        if row["status"] == "accepted":
+                            row["corpus_status"] = "retained" if row["in_corpus"] else "duplicate_body"
+                        print(json.dumps(row, ensure_ascii=False), file=target)
+                staged.replace(audit_out)
+        by_source = Counter(source for sources in candidate_sources.values() for source in sources)
+        for source, report in source_reports.items():
+            report["unique_candidates"] = by_source[source]
+            report["article_status"] = dict(source_statuses[source])
+        write_report(
+            output, start.isoformat(), end.isoformat(),
+            extra={
+                "archive_coverage": archive_coverage,
+                "archive_days_skipped": skipped_days,
+                "article_status": dict(counts),
+                "discovery_sources": source_reports,
+            },
+        )
+        progress.set("articles", len(content_index))
+        progress.set("candidates", len(candidates))
+        progress.set_stage("done")
+        print(f"backfill articles={len(content_index)} | candidates={len(candidates)} | archive_jobs={len(archive)} | skipped_days={skipped_days}")
+        return {"output": str(output), "articles": len(content_index), "candidates": len(candidates),
+                "archive_jobs": len(archive), "archive_pages": pages_fetched,
+                "archive_failures": failures, "article_status": dict(counts),
+                "archive_coverage": archive_coverage, "archive_days_skipped": skipped_days,
+                "discovery_sources": source_reports,
+                "report": str(output.with_suffix(".report.json"))}
