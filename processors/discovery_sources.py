@@ -16,15 +16,19 @@ from collections import Counter, deque
 from datetime import date, timedelta
 from gzip import GzipFile
 from io import BytesIO
+from threading import Lock
+from time import monotonic, sleep
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 from zlib import error as ZlibError
+
+import requests
 
 from processors.archive_registry import ArchiveSpec
 from processors.date_meta import parse_published_date
 from processors.dedup import url_key
-from processors.http_client import default_http_client
 from processors.url_filters import is_listing_url
 
 logger = logging.getLogger("discovery_sources")
@@ -39,6 +43,73 @@ NON_ARTICLE = re.compile(r"\.(?:pdf|xml|gz|jpg|jpeg|png|webp|mp[34]|zip)$", re.I
 _DATE_IN_URL = re.compile(r"/((?:19|20)\d{2})[/-](\d{2})[/-](\d{2})(?:/|$)")
 
 Fetcher = Callable[[str], Tuple[int, bytes, Any]]
+ROBOTS_AGENT = BROWSER_HEADERS["User-Agent"]
+
+
+class RobotsPolicy:
+    """Caches robots.txt rules per origin and paces requests per origin.
+
+    Same rules as PublicPages: 404/410 allow all, 200 parses rules, and any
+    other outcome disallows the origin.
+    """
+
+    def __init__(self, fetch_robots: Callable[[str], Optional[Tuple[int, str]]],
+                 user_agent: str = ROBOTS_AGENT, default_delay: float = 0.0):
+        self._fetch_robots = fetch_robots
+        self._user_agent = user_agent
+        self._default_delay = default_delay
+        self._rules: Dict[str, RobotFileParser] = {}
+        self._last: Dict[str, float] = {}
+        self._lock = Lock()
+
+    @staticmethod
+    def _origin(url: str) -> str:
+        parts = urlsplit(url)
+        return f"{parts.scheme}://{parts.netloc}"
+
+    def parser(self, url: str) -> Tuple[str, RobotFileParser]:
+        origin = self._origin(url)
+        with self._lock:
+            cached = self._rules.get(origin)
+        if cached is not None:
+            return origin, cached
+        result = self._fetch_robots(origin + "/robots.txt")
+        parser = RobotFileParser()
+        if result is None:
+            # A transport failure is not cached: a transient timeout must not
+            # blacklist the origin for the rest of the run.
+            parser.disallow_all = True
+            parser.modified()
+            return origin, parser
+        else:
+            status, text = result
+            if status in (404, 410):
+                parser.allow_all = True
+                parser.modified()
+            elif status == 200:
+                parser.parse(text.splitlines())
+            else:
+                parser.disallow_all = True
+                parser.modified()
+        with self._lock:
+            return origin, self._rules.setdefault(origin, parser)
+
+    def wait(self, url: str, rate_limit_rps: float = 0.0) -> bool:
+        origin, parser = self.parser(url)
+        if not parser.can_fetch(self._user_agent, url):
+            return False
+        delay = parser.crawl_delay(self._user_agent) or self._default_delay
+        if rate_limit_rps > 0:
+            delay = max(delay, 1.0 / rate_limit_rps)
+        if delay <= 0:
+            return True
+        with self._lock:
+            now = monotonic()
+            ready_at = max(now, self._last.get(origin, 0.0) + delay)
+            self._last[origin] = ready_at
+        if ready_at > now:
+            sleep(ready_at - now)
+        return True
 
 
 def _allowed(url: str, domain: str) -> bool:
@@ -69,21 +140,60 @@ def month_windows(start: date, end: date):
 
 
 def _default_fetcher(timeout: float) -> Fetcher:
-    return lambda url: default_http_client.fetch(
-        url, headers=BROWSER_HEADERS, timeout=timeout, use_jitter=False,
-    )
+    def fetch(url: str) -> Tuple[int, bytes, Any]:
+        # Redirects are followed by _fetch so each hop is checked against
+        # robots.txt and the portal domain.
+        response = requests.get(
+            url, headers=BROWSER_HEADERS, timeout=timeout, allow_redirects=False,
+        )
+        return response.status_code, response.content or b"", dict(response.headers)
+
+    return fetch
 
 
-def _fetch(fetch: Fetcher, url: str, metrics: Counter) -> Optional[Tuple[int, bytes]]:
-    metrics["requests"] += 1
-    try:
-        status, body, _ = fetch(url)
-    except Exception as exc:
-        metrics["request_failed"] += 1
-        logger.debug("discovery fetch failed url=%s err=%s", url, exc)
-        return None
-    metrics[f"http_{status}"] += 1
-    return int(status), body or b""
+REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+MAX_REDIRECTS = 5
+
+
+def _fetch(fetch: Fetcher, url: str, metrics: Counter, *, policy: Optional[RobotsPolicy] = None,
+           domain: str = "") -> Optional[Tuple[int, bytes]]:
+    for _ in range(MAX_REDIRECTS + 1):
+        if domain and not _allowed(url, domain):
+            metrics["off_domain_redirect"] += 1
+            logger.debug("discovery off-domain url=%s", url)
+            return None
+        if policy is not None and not policy.wait(url):
+            metrics["robots_disallowed"] += 1
+            logger.debug("discovery robots disallowed url=%s", url)
+            return None
+        metrics["requests"] += 1
+        try:
+            status, body, headers = fetch(url)
+        except Exception as exc:
+            metrics["request_failed"] += 1
+            logger.debug("discovery fetch failed url=%s err=%s", url, exc)
+            return None
+        metrics[f"http_{status}"] += 1
+        location = ""
+        if isinstance(headers, dict):
+            location = headers.get("Location") or headers.get("location") or ""
+        if status in REDIRECT_STATUSES and location:
+            url = urljoin(url, location)
+            continue
+        return int(status), body or b""
+    metrics["too_many_redirects"] += 1
+    return None
+
+
+def _robots_policy(fetch: Fetcher, metrics: Counter, default_delay: float = 0.0) -> RobotsPolicy:
+    def load(url: str) -> Optional[Tuple[int, str]]:
+        result = _fetch(fetch, url, metrics)
+        if result is None:
+            return None
+        status, body = result
+        return status, body.decode("utf-8", "replace")
+
+    return RobotsPolicy(load, default_delay=default_delay)
 
 
 def _regex_ok(regex: Optional[re.Pattern], path: str) -> bool:
@@ -109,8 +219,9 @@ def discover_wordpress(
     domain = domain.strip().lower().removeprefix("www.")
     metrics = metrics if metrics is not None else Counter()
     fetch = fetcher or _default_fetcher(timeout)
+    policy = _robots_policy(fetch, metrics)
     base = (wp_api_base or f"https://{domain}/wp-json/").rstrip("/") + "/"
-    res = _fetch(fetch, base, metrics)
+    res = _fetch(fetch, base, metrics, policy=policy, domain=domain)
     if res is None or res[0] != 200:
         return []
     try:
@@ -141,7 +252,7 @@ def discover_wordpress(
             if requests and delay > 0:
                 time.sleep(delay)
             requests += 1
-            res = _fetch(fetch, url, metrics)
+            res = _fetch(fetch, url, metrics, policy=policy, domain=domain)
             if res is None or res[0] != 200:
                 break
             try:
@@ -218,13 +329,13 @@ def discover_sitemap(
     domain = domain.strip().lower().removeprefix("www.")
     metrics = metrics if metrics is not None else Counter()
     fetch = fetcher or _default_fetcher(timeout)
+    policy = _robots_policy(fetch, metrics)
     seeds: List[str] = []
     if sitemap_url:
         seeds.append(sitemap_url)
-    res = _fetch(fetch, f"https://{domain}/robots.txt", metrics)
-    if res is not None and res[0] == 200:
-        for match in re.finditer(r"(?im)^\s*sitemap:\s*(\S+)", res[1].decode("utf-8", "replace")):
-            seeds.append(match.group(1).strip())
+    _, robots = policy.parser(f"https://{domain}")
+    for sitemap in robots.site_maps() or []:
+        seeds.append(sitemap.strip())
     seeds.extend(f"https://{domain}{path}" for path in SITEMAP_PATHS)
     queue = deque((url, 0) for url in dict.fromkeys(seeds) if _allowed(url, domain))
     seen_sitemaps = set()
@@ -240,7 +351,7 @@ def discover_sitemap(
         if requested and delay > 0:
             time.sleep(delay)
         requested += 1
-        res = _fetch(fetch, url, metrics)
+        res = _fetch(fetch, url, metrics, policy=policy, domain=domain)
         if res is None or res[0] != 200 or not res[1]:
             continue
         root = _parse_sitemap(res[1])

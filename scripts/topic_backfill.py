@@ -20,19 +20,20 @@ from processors.backfill_checkpoint import BackfillCheckpoint
 from processors.content_policy import MIN_BODY_CHARS
 from processors.date_meta import WIB, article_metadata
 from processors.dedup import content_key, url_key
-from processors.discovery_sources import discover_for_spec
+from processors.discovery_sources import RobotsPolicy, discover_for_spec
 from processors.google_news import NewsSearchState, search_google_news, search_windows
 from processors.portal_catalog import resolve_topic_portals
 from processors.record_writer import build_topic_record
 from processors.report import write_report
 from processors.topic_config import load_topic_config
-from processors.wayback import parse_capture_timestamp, replay_capture, replay_url
+from processors.wayback import discover_wayback, parse_capture_timestamp, replay_capture, replay_url
 
 
 BROWSER_HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
     "Accept-Language": "id-ID,id;q=0.9,en;q=0.8",
 }
+WAYBACK_CDX_LIMIT = 2000
 KOMPAS_EDITION_PATH = re.compile(r"^/kompas-cetak/(\d{2})(\d{2})/(\d{2})/[^/]+/[^/]+\.html?$", re.I)
 INDONESIAN_MONTHS = (
     "januari", "februari", "maret", "april", "mei", "juni",
@@ -61,6 +62,24 @@ def allowed_url(url, domains):
     )
 
 
+def _fetch_robots(url):
+    try:
+        response = requests.get(url, timeout=(5, 12), headers=BROWSER_HEADERS, allow_redirects=True)
+    except requests.RequestException:
+        return None
+    return response.status_code, response.text
+
+
+ROBOTS = RobotsPolicy(_fetch_robots, default_delay=0.15)
+_RATE_LIMITS = {}
+
+
+def _rate_limit_rps(domains):
+    if not _RATE_LIMITS:
+        _RATE_LIMITS.update({domain: spec.rate_limit_rps for domain, spec in load_archive_registry().items()})
+    return max((_RATE_LIMITS.get(domain, 0.0) for domain in domains), default=0.0)
+
+
 def fetch_page(url, domains, data=None, *, replay=False):
     """Check redirect targets before sending requests to them."""
     for _ in range(5):
@@ -68,6 +87,8 @@ def fetch_page(url, domains, data=None, *, replay=False):
         original_url = capture[0] if capture else url
         if (replay and capture is None) or not allowed_url(original_url, domains):
             raise ValueError("URL outside selected portals")
+        if not replay and not ROBOTS.wait(original_url, _rate_limit_rps(domains)):
+            raise ValueError("Blocked by robots.txt")
         if data is None:
             response = requests.get(url, timeout=(5, 12), allow_redirects=False, headers=BROWSER_HEADERS)
         else:
@@ -325,12 +346,14 @@ def run_backfill(args):
     )
     source_specs = [registry[domain] for domain in enabled_domains if archive_enabled and domain in registry
                     and registry[domain].discovery_mode in {"wordpress", "sitemap"}]
+    wayback_specs = [registry[domain] for domain in enabled_domains if archive_enabled and domain in registry
+                     and registry[domain].discovery_mode == "wayback"]
     if args.query and not wayback_only:
         rss_domains = enabled_domains
     else:
         rss_domains = tuple(domain for domain in enabled_domains if archive_enabled and domain in registry
                             and registry[domain].discovery_mode == "google_news")
-    if not (archive or source_specs or rss_domains or args.query or args.search_results):
+    if not (archive or source_specs or wayback_specs or rss_domains or args.query or args.search_results):
         raise ValueError("Select a supported archive portal, --query, or --search-results")
     topic = config.topic.id
     default = config.get_output_path()
@@ -372,6 +395,18 @@ def run_backfill(args):
         }
         for item in items:
             add(item["url"], item["queries"], spec.discovery_mode)
+    if wayback_specs:
+        items, by_portal = discover_wayback(
+            tuple(spec.domain for spec in wayback_specs), start, end,
+            {spec.domain: spec.article_regex for spec in wayback_specs},
+            limit=WAYBACK_CDX_LIMIT,
+        )
+        report = source_reports.setdefault("wayback", {"by_portal": {}})["by_portal"]
+        for spec in wayback_specs:
+            count = by_portal.get(spec.domain, 0)
+            report[spec.domain] = {"status": "complete" if count else "no_results", "candidates": count}
+        for item in items:
+            add(item["url"], item["queries"], "wayback", item.get("wayback_timestamp"))
     if rss_domains:
         state = NewsSearchState(getattr(args, "rss_cache_dir", None))
         for url, origin in search_links(

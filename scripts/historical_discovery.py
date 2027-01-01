@@ -9,6 +9,7 @@ from hashlib import sha256
 from io import BytesIO
 from itertools import islice
 import json
+import logging
 from pathlib import Path
 import re
 from tempfile import NamedTemporaryFile
@@ -29,6 +30,8 @@ from processors.google_news import NewsSearchState, search_google_news
 from processors.url_filters import is_listing_url
 from processors.wayback import discover_wayback_exact, parse_capture_timestamp, replay_capture, replay_url
 from scripts.topic_backfill import BROWSER_HEADERS, allowed_url, archive_links, extract_article
+
+logger = logging.getLogger("historical_discovery")
 
 
 CATALOG = Path(__file__).resolve().parent.parent / "config" / "portals_catalog.json"
@@ -328,6 +331,18 @@ def discover_portal(domain, spec, seeds, args, cdx_lock, news_state=None):
     with requests.Session() as session:
         session.headers.update(BROWSER_HEADERS)
         client = PublicPages(domain, session)
+
+        def search_news():
+            nonlocal news_state
+            news_state = news_state if news_state is not None else NewsSearchState(getattr(args, "rss_cache_dir", None))
+            for start, end in windows(args.start_date, args.end_date, args.search_period):
+                counts["search_windows_requested"] += 1
+                for item in search_google_news(
+                    (domain,), args.query, str(start), str(end),
+                    state=news_state,
+                ):
+                    add(item["url"], (item["provenance"],), date_hint(item["url"], domain))
+
         if mode in {"wordpress", "sitemap"}:
             discovered = discover_for_spec(spec, args.start_date, args.end_date, fetcher=client.source_fetch,
                                            max_candidates=limit, max_sitemaps=args.max_sitemaps)
@@ -336,7 +351,13 @@ def discover_portal(domain, spec, seeds, args, cdx_lock, news_state=None):
             for item in discovered:
                 hint = parse_published_date(item.get("date_hint"))
                 add(item["url"], tuple(item["queries"]), hint.date() if hint else None)
-        if mode != "sitemap":
+        if mode == "google_news" and args.query:
+            search_news()
+        elif mode == "google_news":
+            logger.warning("discovery google_news_missing_query domain=%s", domain)
+        # Registry-declared modes own their discovery; the generic sitemap walk is
+        # only a fallback for index or unregistered portals.
+        if mode not in {"sitemap", "google_news", "wayback"}:
             for url, origin, hint in islice(sitemap_candidates(client, args, counts), limit):
                 add(url, (origin,), hint)
         if args.wordpress and mode != "wordpress":
@@ -377,15 +398,8 @@ def discover_portal(domain, spec, seeds, args, cdx_lock, news_state=None):
                     editions.setdefault(url_key(link), {
                         "url": link, "title": anchor.get_text(" ", strip=True), "catalog_url": response.url,
                     })
-        if args.query:
-            news_state = news_state if news_state is not None else NewsSearchState(getattr(args, "rss_cache_dir", None))
-            for start, end in windows(args.start_date, args.end_date, args.search_period):
-                counts["search_windows_requested"] += 1
-                for item in search_google_news(
-                    (domain,), args.query, str(start), str(end),
-                    state=news_state,
-                ):
-                    add(item["url"], (item["provenance"],), date_hint(item["url"], domain))
+        if args.query and mode != "google_news":
+            search_news()
         if args.wayback_limit:
             need_capture = (row for row in candidates.values() if "wayback_timestamp" not in row)
             urls = [row["url"] for row in sample_candidates(need_capture, args.wayback_limit)]

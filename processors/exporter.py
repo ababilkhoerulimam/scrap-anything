@@ -379,14 +379,14 @@ class SportsAnalyticsExporter:
 
         return {"status": "success", "counts": sqlite_stats, "target": str(target_path)}
 
-    # Target 3: Partitioned Parquet (Snappy, Snappy/GZIP compressed per sport)
+    # Target 3: Parquet (one Snappy-compressed file per table)
 
     def export_parquet(
         self,
         out_dir: Optional[str] = None,
         channels: Optional[List[str]] = None
     ) -> Dict[str, Any]:
-        """Exports data into partitioned Parquet files via pandas."""
+        """Exports each table to one Parquet file via pandas (not partitioned)."""
         try:
             import pandas as pd
         except ImportError:

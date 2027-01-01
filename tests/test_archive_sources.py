@@ -20,6 +20,8 @@ class WordPressDiscoveryTests(TestCase):
         pages = []
 
         def fetcher(url):
+            if url.endswith("/robots.txt"):
+                return 404, b"", {}
             if url.endswith("/wp-json/"):
                 return 200, _json_body({"routes": {"/wp/v2/posts": {}}}), {}
             page = parse_qs(urlsplit(url).query)["page"][0]
@@ -38,6 +40,8 @@ class WordPressDiscoveryTests(TestCase):
 
         def fetcher(url):
             calls.append(url)
+            if url.endswith("/robots.txt"):
+                return 404, b"", {}
             if url.endswith("/wp-json/"):
                 return 200, _json_body({"routes": {"/wp/v2/posts": {}}}), {}
             return 200, _json_body([{"link": "https://news.example/berita/1"}]), {}
@@ -45,7 +49,7 @@ class WordPressDiscoveryTests(TestCase):
         items = sources.discover_wordpress("news.example", date(2025, 1, 1), date(2025, 2, 1),
                                            per_page=1, max_candidates=1, fetcher=fetcher)
         self.assertEqual(len(items), 1)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
 
     def test_enumerates_every_page_per_month(self):
         base = "https://news.example/wp-json/"
@@ -53,6 +57,8 @@ class WordPressDiscoveryTests(TestCase):
 
         def fetcher(url):
             calls.append(url)
+            if url.endswith("/robots.txt"):
+                return 404, b"", {}
             if url == base:
                 return 200, _json_body({"routes": {"/wp/v2/posts": {}}}), {}
             query = parse_qs(urlsplit(url).query)
@@ -85,6 +91,8 @@ class WordPressDiscoveryTests(TestCase):
 
     def test_returns_empty_without_posts_route(self):
         def fetcher(url):
+            if url.endswith("/robots.txt"):
+                return 404, b"", {}
             return 200, _json_body({"routes": {"/wp/v2/pages": {}}}), {}
 
         self.assertEqual(sources.discover_wordpress(
@@ -93,6 +101,8 @@ class WordPressDiscoveryTests(TestCase):
 
     def test_applies_article_regex(self):
         def fetcher(url):
+            if url.endswith("/robots.txt"):
+                return 404, b"", {}
             if url.endswith("/wp-json/"):
                 return 200, _json_body({"routes": {"/wp/v2/posts": {}}}), {}
             return 200, _json_body([
@@ -105,6 +115,24 @@ class WordPressDiscoveryTests(TestCase):
             article_regex=re.compile(r"/berita/"), fetcher=fetcher,
         )
         self.assertEqual([i["url"] for i in items], ["https://news.example/berita/1/a"])
+
+    def test_skips_discovery_when_robots_disallows_the_api(self):
+        calls = []
+
+        def fetcher(url):
+            calls.append(url)
+            if url.endswith("/robots.txt"):
+                return 200, b"User-agent: *\nDisallow: /wp-json/\n", {}
+            raise AssertionError("disallowed request sent")
+
+        from collections import Counter
+        metrics = Counter()
+        items = sources.discover_wordpress(
+            "news.example", date(2025, 1, 1), date(2025, 1, 31), fetcher=fetcher, metrics=metrics,
+        )
+        self.assertEqual(items, [])
+        self.assertEqual(calls, ["https://news.example/robots.txt"])
+        self.assertEqual(metrics["robots_disallowed"], 1)
 
 
 class SitemapDiscoveryTests(TestCase):
@@ -170,6 +198,64 @@ class SitemapDiscoveryTests(TestCase):
             max_sitemaps=2, fetcher=fetcher,
         ), [])
         self.assertEqual(len(calls), 1 + 2)
+
+    def test_robots_transport_failure_is_not_cached(self):
+        from collections import Counter
+
+        attempts = []
+
+        def robots_fetch(url):
+            attempts.append(url)
+            if len(attempts) == 1:
+                return None
+            return 404, ""
+
+        policy = sources.RobotsPolicy(robots_fetch)
+        self.assertFalse(policy.wait("https://news.example/a"))
+        self.assertTrue(policy.wait("https://news.example/a"))
+        self.assertEqual(len(attempts), 2)
+
+    def test_redirect_to_disallowed_path_is_blocked(self):
+        from collections import Counter
+
+        calls = []
+
+        def fetcher(url):
+            calls.append(url)
+            if url.endswith("/robots.txt"):
+                return 200, b"User-agent: *\nDisallow: /private/\n", {}
+            if url.endswith("/sitemap.xml"):
+                return 302, b"", {"Location": "https://news.example/private/sitemap.xml"}
+            if "/private/" in url:
+                raise AssertionError("disallowed redirect target fetched")
+            return 404, b"", {}
+
+        metrics = Counter()
+        items = sources.discover_sitemap(
+            "news.example", date(2025, 1, 1), date(2025, 1, 31),
+            sitemap_url="https://news.example/sitemap.xml", max_sitemaps=3, fetcher=fetcher, metrics=metrics,
+        )
+        self.assertEqual(items, [])
+        self.assertEqual(metrics["robots_disallowed"], 1)
+        self.assertNotIn("https://news.example/private/sitemap.xml", calls)
+
+    def test_redirect_to_other_domain_is_blocked(self):
+        from collections import Counter
+
+        def fetcher(url):
+            if url.endswith("/robots.txt"):
+                return 404, b"", {}
+            if url.endswith("/sitemap.xml"):
+                return 302, b"", {"Location": "https://other.example/sitemap.xml"}
+            raise AssertionError("off-domain redirect target fetched")
+
+        metrics = Counter()
+        items = sources.discover_sitemap(
+            "news.example", date(2025, 1, 1), date(2025, 1, 31),
+            sitemap_url="https://news.example/sitemap.xml", max_sitemaps=2, fetcher=fetcher, metrics=metrics,
+        )
+        self.assertEqual(items, [])
+        self.assertEqual(metrics["off_domain_redirect"], 1)
 
 
 class RegistryModeTests(TestCase):

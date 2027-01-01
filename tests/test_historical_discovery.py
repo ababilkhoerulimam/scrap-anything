@@ -64,6 +64,28 @@ class HistoricalDiscoveryTests(TestCase):
         ])
         self.assertEqual(counts["sitemaps_parsed"], 2)
 
+    def test_google_news_mode_uses_rss_when_query_given_without_generic_sitemap(self):
+        spec = load_archive_registry()["antaranews.com"]
+        self.assertEqual(spec.discovery_mode, "google_news")
+        hit = {"url": "https://www.antaranews.com/berita/123/demo", "provenance": "site:antaranews.com demo"}
+        with patch.object(discovery, "search_google_news", return_value=[hit]) as rss, patch.object(
+            discovery, "sitemap_candidates", side_effect=AssertionError("generic sitemap must not run")
+        ):
+            report = discovery.discover_portal(
+                "antaranews.com", spec, [], self._args(query=["demo"]), Lock()
+            )
+        self.assertEqual(rss.call_count, 1)
+        self.assertEqual([row["url"] for row in report["candidates"]], [hit["url"]])
+
+    def test_wayback_mode_does_not_run_generic_sitemap(self):
+        spec = load_archive_registry()["tvonenews.com"]
+        self.assertEqual(spec.discovery_mode, "wayback")
+        with patch.object(
+            discovery, "sitemap_candidates", side_effect=AssertionError("generic sitemap must not run")
+        ):
+            report = discovery.discover_portal("tvonenews.com", spec, [], self._args(), Lock())
+        self.assertEqual(report["candidates"], [])
+
     def test_resume_reuses_completed_portal_and_writes_compatible_manifest(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

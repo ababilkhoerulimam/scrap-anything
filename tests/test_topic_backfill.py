@@ -196,6 +196,10 @@ class TopicBackfillTests(TestCase):
                 root, portal=["kompas.com"], no_archive=True, search_results=hits,
                 start_date=date(1998, 5, 1), end_date=date(1998, 5, 31),
             )
+            robots = requests.Response()
+            robots.status_code = 404
+            robots.url = "http://www.kompas.com/robots.txt"
+            robots._content = b""
             unavailable = requests.Response()
             unavailable.status_code = 404
             unavailable.url = article
@@ -206,9 +210,17 @@ class TopicBackfillTests(TestCase):
             snapshot.status_code = 200
             snapshot.url = actual
             snapshot._content = page.encode()
-            with patch.object(topic_backfill.requests, "get", side_effect=[unavailable, redirect, snapshot]) as get:
+            topic_backfill.ROBOTS._rules.clear()
+            topic_backfill.ROBOTS._last.clear()
+            with patch.object(topic_backfill.requests, "get",
+                              side_effect=[robots, unavailable, redirect, snapshot]) as get:
                 self.assertEqual(topic_backfill.run_backfill(args)["articles"], 1)
-            self.assertEqual([call.args[0] for call in get.call_args_list], [article, requested, actual])
+            self.assertEqual(
+                [call.args[0] for call in get.call_args_list],
+                ["http://www.kompas.com/robots.txt", article, requested, actual],
+            )
+            topic_backfill.ROBOTS._rules.clear()
+            topic_backfill.ROBOTS._last.clear()
             row = json.loads(args.output.read_text(encoding="utf-8"))
             self.assertEqual(row["url"], article)
             self.assertEqual(row["publish_date"], "1998-05-23T00:00:00+07:00")
@@ -249,6 +261,70 @@ class TopicBackfillTests(TestCase):
                 item, ("kompas.com",), None, start, end, "prabowo", True,
             )
         self.assertEqual(status, "date_missing_or_outside_range")
+
+    def test_wayback_mode_portal_is_routed_to_cdx_discovery(self):
+        from collections import Counter
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            args = self._args(root, portal=["tvonenews.com"])
+            hit = {
+                "url": "https://www.tvonenews.com/berita/486274-demo-prabowo",
+                "queries": ["wayback:20241020"], "wayback_timestamp": "20241020090000",
+            }
+            with patch.object(
+                topic_backfill, "discover_wayback", return_value=([hit], Counter({"tvonenews.com": 1}))
+            ) as cdx, patch.object(topic_backfill, "extract_candidate", return_value=(
+                "accepted", {"url": hit["url"], "publish_date": "2024-10-20T09:00:00+07:00",
+                             "content": "prabowo article", "discovery_queries": ["wayback:20241020"]},
+            )):
+                report = topic_backfill.run_backfill(args)
+            cdx.assert_called_once()
+            self.assertEqual(cdx.call_args.args[0], ("tvonenews.com",))
+            self.assertEqual(report["discovery_sources"]["wayback"]["by_portal"]["tvonenews.com"], {
+                "status": "complete", "candidates": 1,
+            })
+            self.assertEqual(report["discovery_sources"]["wayback"]["unique_candidates"], 1)
+            self.assertEqual(report["articles"], 1)
+
+    def test_fetch_page_honors_robots_disallow_before_requesting(self):
+        from processors import discovery_sources
+        robots = requests.Response()
+        robots.status_code = 200
+        robots._content = b"User-agent: *\nDisallow: /indeks\n"
+        page = requests.Response()
+        page.status_code = 200
+        page._content = b"<html></html>"
+        topic_backfill.ROBOTS._rules.clear()
+        topic_backfill.ROBOTS._last.clear()
+        with patch.object(topic_backfill.requests, "get", side_effect=[robots, page]) as get, patch.object(
+            discovery_sources, "sleep"
+        ) as pause:
+            with self.assertRaisesRegex(ValueError, "robots"):
+                topic_backfill.fetch_page("https://example.com/indeks?page=1", ("example.com",))
+        self.assertEqual(get.call_count, 1)
+        pause.assert_not_called()
+        topic_backfill.ROBOTS._rules.clear()
+
+    def test_fetch_page_paces_requests_with_registry_rate_limit(self):
+        from processors import discovery_sources
+        robots = requests.Response()
+        robots.status_code = 404
+        robots._content = b""
+        page = requests.Response()
+        page.status_code = 200
+        page._content = b"<html></html>"
+        page.url = "https://tvonenews.com/a"
+        topic_backfill.ROBOTS._rules.clear()
+        topic_backfill.ROBOTS._last.clear()
+        with patch.object(topic_backfill.requests, "get", side_effect=[robots, page, page]) as get, patch.object(
+            discovery_sources, "sleep"
+        ) as pause:
+            topic_backfill.fetch_page("https://tvonenews.com/a", ("tvonenews.com",))
+            topic_backfill.fetch_page("https://tvonenews.com/b", ("tvonenews.com",))
+        self.assertEqual(get.call_count, 3)
+        self.assertGreaterEqual(pause.call_count, 1)
+        topic_backfill.ROBOTS._rules.clear()
+        topic_backfill.ROBOTS._last.clear()
 
     def test_replay_cannot_redirect_outside_selected_portal(self):
         redirect = requests.Response()
