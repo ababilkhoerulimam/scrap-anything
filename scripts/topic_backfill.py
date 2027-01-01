@@ -1,6 +1,7 @@
 """Historical news discovery for any configured topic."""
 
 from collections import Counter, defaultdict
+from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -15,6 +16,7 @@ import requests
 
 from channels.portal_news import extract_clean_article_text, extract_title
 from processors.archive_registry import load_archive_registry
+from processors.backfill_checkpoint import BackfillCheckpoint
 from processors.content_policy import MIN_BODY_CHARS
 from processors.date_meta import WIB, article_metadata
 from processors.dedup import content_key, url_key
@@ -39,6 +41,11 @@ INDONESIAN_MONTHS = (
 KOMPAS_EDITION_LINE = re.compile(
     r"(?:senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu),?\s+"
     r"(\d{1,2})\s+(" + "|".join(INDONESIAN_MONTHS) + r")\s+(\d{4})",
+    re.I,
+)
+ANTARA_DATELINE = re.compile(
+    r"(?:senin|selasa|rabu|kamis|jumat|jum'at|sabtu|minggu),\s+"
+    r"(\d{1,2})\s+(" + "|".join(INDONESIAN_MONTHS) + r")\s+(\d{4})\s+(\d{2}):(\d{2})\s+WIB",
     re.I,
 )
 
@@ -154,13 +161,44 @@ def kompas_edition_date(soup, url):
     return None
 
 
-def extract_article(response, url, discoveries, domains, keywords, start, end, topic, capture=None, *, split_date_status=False):
+def antara_regional_date(soup, url):
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if host == "www.antaranews.com" or not host.endswith(".antaranews.com") or not parts.path.startswith("/berita/"):
+        return None
+    dates = set()
+    for icon in soup.select(".wrap__article-detail-info .fa-clock-o"):
+        match = ANTARA_DATELINE.fullmatch(str(icon.next_sibling or "").strip())
+        if match:
+            day, month, year, hour, minute = match.groups()
+            try:
+                dates.add(datetime(int(year), INDONESIAN_MONTHS.index(month.lower()) + 1,
+                                   int(day), int(hour), int(minute), tzinfo=WIB))
+            except ValueError:
+                continue
+    return next(iter(dates)) if len(dates) == 1 else None
+
+
+def extract_article(response, url, discoveries, domains, keywords, start, end, topic, capture=None, *,
+                    split_date_status=False, evidence=None):
     soup = BeautifulSoup(response.content, "html.parser")
     stamp = article_metadata(soup)
-    from_edition = False
+    publication_source = None
+    if stamp is not None:
+        regional_date = antara_regional_date(soup, url)
+        if regional_date is not None and regional_date.date() != stamp.date():
+            stamp = regional_date
+            publication_source = "antara_regional_dateline"
     if stamp is None and capture:
         stamp = kompas_edition_date(soup, url)
-        from_edition = stamp is not None
+        if stamp is not None:
+            publication_source = "kompas_edition_dateline"
+    if evidence is not None:
+        evidence["fetched"] = True
+        evidence["publish_date"] = stamp.isoformat() if stamp else None
+        evidence["publication_date_source"] = publication_source
+        if capture:
+            evidence["archive_snapshot_url"] = response.url
     if split_date_status:
         if stamp is None:
             return "publication_date_missing", None
@@ -180,46 +218,71 @@ def extract_article(response, url, discoveries, domains, keywords, start, end, t
     host = urlsplit(url).hostname.removeprefix("www.")
     title = extract_title(response.text, url)
     content = extract_clean_article_text(response.text, host)
-    if not title or not content or len(content) < MIN_BODY_CHARS or (
-        keywords is not None and not keywords.search(f"{title}\n{content}")
-    ):
+    has_body = bool(title and len(content or "") >= MIN_BODY_CHARS)
+    relevant = has_body and (keywords is None or bool(keywords.search(f"{title}\n{content}")))
+    if evidence is not None:
+        evidence.update({"canonical_url": url, "extracted": has_body, "title": title,
+                         "content_chars": len(content or ""), "body_sha256": content_key(content) if has_body else None})
+        if not relevant:
+            return ("topic_mismatch" if has_body else "no_body"), None
+    elif not relevant:
         return "unrelated_or_no_body", None
     row = build_topic_record(url, title, content, topic, host, stamp.isoformat())
     row["discovery_queries"] = sorted(discoveries)
     if capture:
         row["archive_snapshot_url"] = response.url
         row["archive_captured_at"] = captured_at.isoformat()
-    if from_edition:
-        row["publication_date_source"] = "kompas_edition_dateline"
+    if publication_source:
+        row["publication_date_source"] = publication_source
     return "accepted", row
 
 
-def extract_candidate(item, domains, keywords, start, end, topic, wayback_only=False):
+def extract_candidate(item, domains, keywords, start, end, topic, wayback_only=False, *, evidence=None):
     url, discoveries, captures = item
     status = "fetch_failed"
+    def extract(stage, response, article_url, capture=None):
+        if evidence is None:
+            return extract_article(response, article_url, discoveries, domains, keywords, start, end, topic, capture)
+        details = {"stage": stage, "url": response.url, "extracted": False}
+        result = extract_article(response, article_url, discoveries, domains, keywords, start, end, topic, capture,
+                                 split_date_status=True, evidence=details)
+        for field in ("canonical_url", "archive_snapshot_url", "title", "content_chars", "body_sha256"):
+            evidence.pop(field, None)
+        evidence.update({key: value for key, value in details.items() if key not in {"stage", "url"}})
+        evidence.setdefault("attempts", []).append({**details, "status": result[0]})
+        return result
+
     if not wayback_only:
         try:
             response = fetch_page(url, domains)
-        except (requests.RequestException, ValueError):
-            pass
+        except (requests.RequestException, ValueError) as exc:
+            if evidence is not None:
+                evidence.setdefault("attempts", []).append(fetch_error(exc, "live", url))
         else:
-            status, row = extract_article(response, response.url, discoveries, domains, keywords, start, end, topic)
+            status, row = extract("live", response, response.url)
             if row:
                 return status, row
     for timestamp, original in sorted(captures):
+        snapshot = replay_url(original, timestamp)
         try:
-            response = fetch_page(replay_url(original, timestamp), domains, replay=True)
-        except (requests.RequestException, ValueError):
+            response = fetch_page(snapshot, domains, replay=True)
+        except (requests.RequestException, ValueError) as exc:
+            if evidence is not None:
+                evidence.setdefault("attempts", []).append(fetch_error(exc, "wayback", snapshot))
             continue
         replayed_url, actual_timestamp = replay_capture(response.url)
-        status, row = extract_article(
-            response, replayed_url, discoveries, domains, keywords, start, end, topic, capture=actual_timestamp,
-        )
+        status, row = extract("wayback", response, replayed_url, actual_timestamp)
         if row:
             return status, row
     if wayback_only and not captures:
         return "snapshot_missing", None
     return status, None
+
+
+def fetch_error(exc, stage, url):
+    response = getattr(exc, "response", None)
+    return {"stage": stage, "url": url, "status": "fetch_failed", "error": type(exc).__name__,
+            "http_status": getattr(response, "status_code", None)}
 
 
 def run_backfill(args):
@@ -237,6 +300,8 @@ def run_backfill(args):
     keywords = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, terms)) + r")(?!\w)", re.I)
     archive_terms = terms + [term.strip() for term in args.archive_query if term.strip()]
     headline_match = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, archive_terms)) + r")(?!\w)", re.I)
+    if getattr(args, "archive_include_unmatched", False):
+        headline_match = None
     registry = load_archive_registry()
     enabled_domains = tuple(domain for domain in domains if domain not in registry or registry[domain].allows_discovery)
     wayback_only = getattr(args, "wayback_only", False)
@@ -270,18 +335,26 @@ def run_backfill(args):
     topic = config.topic.id
     default = config.get_output_path()
     output = Path(args.output) if args.output else default.with_name(f"{default.stem}-{start}_to_{end}.jsonl")
+    audit_out = getattr(args, "audit_out", None)
+    resume = getattr(args, "resume", False)
+    checkpoint_path = output.with_suffix(".state") / "backfill.sqlite3"
+    protected_paths = {output.resolve(), output.with_suffix(".report.json").resolve(), checkpoint_path.resolve()}
+    if args.search_results:
+        protected_paths.add(args.search_results.resolve())
+    if audit_out and audit_out.resolve() in protected_paths:
+        raise ValueError("Audit output must differ from the dataset, report, checkpoint and input manifest")
     candidates = {}
     candidate_sources = defaultdict(set)
     source_reports = {}
 
-    def add(url, discoveries, source, timestamp=None):
+    def add(url, discoveries, source, timestamp=None, capture_url=None):
         if allowed_url(url, domains):
             key = url_key(url)
             candidate_sources[key].add(source)
             item = candidates.setdefault(key, (url, set(), set()))
             item[1].update(discoveries)
             if parse_capture_timestamp(timestamp) is not None:
-                item[2].add((timestamp, urlunsplit(urlsplit(url)._replace(fragment=""))))
+                item[2].add((timestamp, urlunsplit(urlsplit(capture_url or url)._replace(fragment=""))))
 
     if args.search_results:
         source_reports["import"] = {}
@@ -312,7 +385,20 @@ def run_backfill(args):
     counts = Counter()
     source_statuses = defaultdict(Counter)
     records = {}
-    with ThreadPoolExecutor(max_workers=args.workers) as pool:
+    audit_rows = []
+    with ExitStack() as stack, ThreadPoolExecutor(max_workers=args.workers) as pool:
+        checkpoint = None
+        saved_results = {}
+        if resume:
+            settings = [1, topic, str(start), str(end), domains, terms, wayback_only,
+                        getattr(args, "archive_include_unmatched", False)]
+            checkpoint = stack.enter_context(BackfillCheckpoint(checkpoint_path, settings))
+            saved_results = checkpoint.completed()
+            for item in checkpoint.saved_candidates():
+                for source in item["sources"]:
+                    add(item["url"], item["queries"], source)
+                    for timestamp, original in item["captures"]:
+                        add(item["url"], (), source, timestamp, original)
         index_by_portal = defaultdict(Counter)
         for (domain, _, _, _), (links, pages) in zip(archive, pool.map(lambda job: archive_links(job, headline_match), archive)):
             stats = index_by_portal[domain]
@@ -328,10 +414,24 @@ def run_backfill(args):
                 add(url, (origin,), "index")
         if archive:
             source_reports["index"] = {"by_portal": dict(index_by_portal)}
-        results = pool.map(
-            lambda item: extract_candidate(item, domains, keywords, start, end, topic, wayback_only),
-            candidates.values(),
-        )
+        if checkpoint:
+            checkpoint.save_candidates([
+                {"url": url, "queries": sorted(discoveries), "captures": sorted(captures),
+                 "sources": sorted(candidate_sources[key])}
+                for key, (url, discoveries, captures) in candidates.items()
+            ])
+
+        def process(item):
+            signature = checkpoint.signature(item) if checkpoint else None
+            if signature in saved_results:
+                status, row, evidence = saved_results[signature]
+                return signature, status, row, evidence, True
+            evidence = {"fetched": False, "extracted": False}
+            options = {"evidence": evidence} if audit_out or checkpoint else {}
+            status, row = extract_candidate(item, domains, keywords, start, end, topic, wayback_only, **options)
+            return signature, status, row, evidence, False
+
+        results = pool.map(process, candidates.values())
         if output.exists():
             with output.open(encoding="utf-8") as previous:
                 for line in previous:
@@ -339,15 +439,21 @@ def run_backfill(args):
                     if row.get("topic") != topic or not start <= isoparse(row["publish_date"]).date() <= end:
                         raise ValueError(f"Existing output belongs to another topic or date range: {output}")
                     records[url_key(row["url"])] = row
-        for candidate_key, (status, row) in zip(candidates, results):
+        for candidate_key, (signature, status, row, evidence, reused) in zip(candidates, results):
+            if checkpoint and not reused:
+                checkpoint.save_result(signature, status, row, evidence)
             counts[status] += 1
             for source in candidate_sources[candidate_key]:
                 source_statuses[source][status] += 1
             if row:
+                row["discovery_queries"] = sorted(set(row.get("discovery_queries", [])) | candidates[candidate_key][1])
                 key = url_key(row["url"])
                 old = records.get(key, {})
                 row["discovery_queries"] = sorted(set(old.get("discovery_queries", [])) | set(row["discovery_queries"]))
                 records[key] = row
+            if audit_out:
+                audit_rows.append({"url": candidates[candidate_key][0], "status": status, "reused": reused,
+                                   "sources": sorted(candidate_sources[candidate_key]), **evidence})
 
     output.parent.mkdir(parents=True, exist_ok=True)
     content_index = {}
@@ -363,6 +469,20 @@ def run_backfill(args):
             for row in content_index.values():
                 print(json.dumps(row, ensure_ascii=False), file=target)
         staged.replace(output)
+    if audit_out:
+        in_corpus = {url_key(row["url"]) for row in content_index.values()}
+        audit_out.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=audit_out.parent) as directory:
+            staged = Path(directory) / audit_out.name
+            with staged.open("w", encoding="utf-8") as target:
+                for row in audit_rows:
+                    row["in_corpus"] = row["status"] == "accepted" and url_key(
+                        row.get("canonical_url", row["url"])
+                    ) in in_corpus
+                    if row["status"] == "accepted":
+                        row["corpus_status"] = "retained" if row["in_corpus"] else "duplicate_body"
+                    print(json.dumps(row, ensure_ascii=False), file=target)
+            staged.replace(audit_out)
     by_source = Counter(source for sources in candidate_sources.values() for source in sources)
     for source, report in source_reports.items():
         report["unique_candidates"] = by_source[source]

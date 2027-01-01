@@ -129,6 +129,16 @@ python cli.py topic backfill --topic prabowo --start-date 2024-10-20 --end-date 
 Archive query terms discover extra headlines, for example protest headlines
 that omit a person's name. The extracted article still needs a topic keyword.
 
+Use `--archive-include-unmatched` to fetch every eligible article link from
+dated index pages and match the topic against the extracted title and body.
+This can increase the number of article requests substantially.
+
+Use `--resume` on the first run and subsequent runs with the same output and
+topic settings to checkpoint completed article work in `<dataset stem>.state/`.
+Discovery can run again, and failed fetches are eligible for another attempt.
+Use `--audit-out audit.jsonl` to record each candidate's discovery sources,
+fetch attempts, extraction outcome, reuse, and final corpus membership.
+
 Add repeatable `--query` flags to search Google News RSS per portal and term
 over the date range; no API key is needed. Use `--no-archive` to run only web
 search. You can also import candidate URLs from another search tool using
