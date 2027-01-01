@@ -132,6 +132,65 @@ class GoogleNewsTests(unittest.TestCase):
             self.assertEqual(fetch.call_count, 2)
             self.assertEqual(cached.read_bytes(), RSS_BODY)
 
+    def test_title_filter_drops_unrelated_feed_items_before_resolve(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            google_news.default_http_client, "fetch", return_value=(200, RSS_BODY, {})
+        ), patch.object(
+            google_news, "resolve_link", return_value="https://news.detik.com/berita/d-1/prabowo"
+        ) as resolve:
+            state = google_news.NewsSearchState(Path(folder))
+            results = google_news.search_google_news(
+                ["detik.com"], ["Prabowo"], "2024-10-20", "2024-10-20", state=state, resolve_workers=1,
+            )
+            report = state.report()["detik.com"]
+        self.assertEqual(len(results), 2)
+        self.assertEqual(report["items_filtered"], 1)
+        resolved_links = [call.args[0] for call in resolve.call_args_list]
+        self.assertFalse(any("CBMiCCC" in link for link in resolved_links))
+
+    def test_deferred_links_are_persisted_and_resolved_on_next_run(self):
+        from datetime import date
+
+        responses = iter([
+            (200, BATCHEXECUTE_BODY, {}),
+            (429, b"", {"Retry-After": "120"}),
+            (200, BATCHEXECUTE_BODY, {}),
+        ])
+
+        def fetch(url, **kwargs):
+            if "/rss/search" in url:
+                return 200, RSS_BODY, {}
+            if url == google_news.BATCHEXECUTE_URL:
+                return next(responses)
+            return 200, b'<div data-n-a-sg="sig" data-n-a-ts="123"></div>', {}
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            google_news.default_http_client, "fetch", side_effect=fetch
+        ), patch.object(google_news, "time") as clock:
+            cache = Path(folder)
+            day = str(date(2024, 10, 20))
+            clock.return_value = 100
+            first = google_news.NewsSearchState(cache)
+            first_results = google_news.search_google_news(
+                ["detik.com"], ["Prabowo"], day, day, state=first, resolve_workers=1,
+            )
+            self.assertEqual(len(first_results), 1)
+            self.assertEqual(first.report()["detik.com"]["deferred_pending"], 1)
+
+            clock.return_value = 220
+            second = google_news.NewsSearchState(cache)
+            self.assertEqual(len(second.deferred_links()), 1)
+            second_results = google_news.search_google_news(
+                ["detik.com"], ["Berbeda"], day, day, state=second, resolve_workers=1,
+            )
+            report = second.report()["detik.com"]
+            remaining = second.deferred_links()
+        self.assertEqual(len(second_results), 1)
+        self.assertEqual(second_results[0]["url"], "https://news.detik.com/berita/d-1/prabowo")
+        self.assertEqual(report["deferred_pending"], 0)
+        self.assertEqual(report["deferred_retried"], 1)
+        self.assertEqual(remaining, [])
+
     def test_build_query_is_domain_specific_and_covers_end_date(self):
         query = google_news.build_rss_query("Prabowo", "detik.com", "2024-10-20", "2024-10-31")
         self.assertEqual(query, "site:detik.com Prabowo after:2024-10-20 before:2024-11-01")

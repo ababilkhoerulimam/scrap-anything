@@ -144,6 +144,7 @@ def main():
     t_harv.add_argument("--concurrency", type=int, default=25, help="Concurrent async sockets per core (default: 25)")
     t_harv.add_argument("--limit", "-l", type=int, default=100000, help="Article harvest limit")
     t_harv.add_argument("--resume", "-r", action="store_true", help="Resume pending frontier queue")
+    t_harv.add_argument("--retry-failed", action="store_true", help="Requeue terminal failed URLs for another attempt")
     t_harv.add_argument("--stats", action="store_true", help="Display topic frontier stats")
     t_harv.add_argument("--output", "-o", default=None, help="Output JSONL file path")
 
@@ -514,6 +515,7 @@ def main():
                 resume=args.resume,
                 stats_only=args.stats,
                 output_override=args.output,
+                retry_failed=args.retry_failed,
             )
 
         elif args.topic_action == "backfill":

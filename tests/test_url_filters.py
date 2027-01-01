@@ -11,6 +11,7 @@ from processors.url_filters import (
     UNKNOWN,
     classify_url,
     is_listing_url,
+    strip_single_page_params,
 )
 
 
@@ -89,6 +90,26 @@ class ListingGateTests(unittest.TestCase):
         )
         self.assertIsNone(result.content)
         self.assertEqual(result.reason, REASON_LISTING_PAGE)
+
+
+class StripSinglePageParamsTests(unittest.TestCase):
+    def test_removes_single_page_params_and_keeps_other_query(self):
+        self.assertEqual(
+            strip_single_page_params("https://www.liputan6.com/news/read/123/a?page=all&utm_source=x"),
+            "https://www.liputan6.com/news/read/123/a?utm_source=x",
+        )
+        self.assertEqual(
+            strip_single_page_params("https://news.detik.com/berita/d-1/a?single=1"),
+            "https://news.detik.com/berita/d-1/a",
+        )
+
+    def test_leaves_other_urls_unchanged(self):
+        for url in (
+            "https://news.detik.com/berita/d-1/a",
+            "https://news.detik.com/berita/d-1/a?page=2",
+            "https://news.detik.com/berita/d-1/a?single=2",
+        ):
+            self.assertEqual(strip_single_page_params(url), url)
 
 
 if __name__ == "__main__":

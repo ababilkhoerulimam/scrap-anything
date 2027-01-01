@@ -23,6 +23,7 @@ from processors.content_policy import MIN_BODY_CHARS
 from processors.domain_policy import DomainCircuitBreaker
 from processors.fetch_pipeline import EscalationBudget, fetch_article
 from processors.portal_catalog import wp_api_base_for
+from processors.url_filters import strip_single_page_params
 
 _local = threading.local()
 _runtimes: List["_Runtime"] = []
@@ -146,6 +147,12 @@ def fetch_article_response(url: str, domain: str) -> LadderResponse:
     every rung fails so callers record fetch_failed and can try Wayback.
     """
     result, capture = _runtime().fetch(url, domain)
+    if result.content is None:
+        bare_url = strip_single_page_params(url)
+        if bare_url != url:
+            retry, retry_capture = _runtime().fetch(bare_url, domain)
+            if retry.content is not None:
+                url, result, capture = bare_url, retry, retry_capture
     if result.content is None:
         raise requests.HTTPError(result.reason or "All fetch rungs failed")
     backend = result.backend or ""

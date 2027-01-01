@@ -175,7 +175,9 @@ def fetch_page(url, domains, data=None, *, replay=False, ignore_robots=False, la
         original_url = capture[0] if capture else url
         if (replay and capture is None) or not allowed_url(original_url, domains):
             raise ValueError("URL outside selected portals")
-        if not replay and not ignore_robots and not ROBOTS.wait(original_url, _rate_limit_rps(domains)):
+        if not replay and not ROBOTS.wait(
+            original_url, _rate_limit_rps(domains), check_robots=not ignore_robots
+        ):
             raise ValueError("Blocked by robots.txt")
         if ladder and not replay and data is None:
             return fetch_article_response(url, urlsplit(url).hostname or "")
@@ -607,7 +609,8 @@ def run_backfill(args):
                 source_reports["google_news"] = {"by_portal": rss_report}
                 logger.info("backfill discovery source=google_news candidates=%s", progress.get("rss_candidates"))
                 flush_candidates()
-                if checkpoint:
+                complete = not any(stats.get("status") == "rate_limited" for stats in rss_report.values())
+                if checkpoint and complete:
                     payload = {"by_portal": rss_report}
                     checkpoint.save_discovery_unit("google_news", payload)
                     completed_units["google_news"] = payload

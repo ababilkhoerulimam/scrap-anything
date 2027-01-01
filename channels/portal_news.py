@@ -52,7 +52,6 @@ _SINGLE_PAGE_PORTALS = {
     "bola.com": ("page=all", True),
     "bola.net": ("page=all", True),
     "inews.id": ("page=all", True),
-    "liputan6.com": ("page=all", True),
     "suara.com": ("page=all", True),
     "merdeka.com": ("page=all", True),
     "tempo.co": ("page=all", True),

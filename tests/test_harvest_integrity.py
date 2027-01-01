@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from processors.content_policy import MIN_BODY_CHARS
-from processors.fetch_pipeline import FetchResult
+from processors.fetch_pipeline import REASON_NOT_FOUND, FetchResult
 from processors.record_writer import JsonlSink, build_topic_record
 from scripts import topic_harvester
 
@@ -16,12 +16,17 @@ class _FakeFrontier:
     def __init__(self, db_path=None):
         self.db_path = db_path
         self.reset_calls = 0
+        self.requeue_calls = 0
         self.flushes = 0
         self.closed = False
 
     def reset_in_progress(self):
         self.reset_calls += 1
         return 3
+
+    def requeue_dead(self, before, reason_like=""):
+        self.requeue_calls += 1
+        return 5
 
     def flush(self):
         self.flushes += 1
@@ -109,7 +114,7 @@ class TestWorkerFallbackGate(unittest.TestCase):
         captured = {}
 
         class FakeSink:
-            async def emit(self, record):
+            async def emit(self, record, **kwargs):
                 raise AssertionError("should not emit")
 
             async def fail(self, url, reason):
@@ -142,6 +147,53 @@ class TestWorkerFallbackGate(unittest.TestCase):
         self.assertEqual(captured["fallback_min_content_length"], MIN_BODY_CHARS)
 
 
+    def test_worker_retries_404_without_page_all_and_records_bare_url(self):
+        captured = {}
+
+        class FakeSink:
+            async def emit(self, record, **kwargs):
+                captured["record"] = record
+                captured["frontier_url"] = kwargs.get("frontier_url")
+
+            async def fail(self, url, reason):
+                captured["failed_url"] = url
+
+        async def fake_worker(**kwargs):
+            await kwargs["process_item"](
+                {"url": "https://www.liputan6.com/news/read/1/a?page=all", "portal": "liputan6_com"},
+                FakeSink(),
+            )
+            return 0
+
+        calls = []
+
+        async def fake_fetch(session, curl, channel, url, **kwargs):
+            calls.append(url)
+            if url.endswith("?page=all"):
+                return FetchResult(None, None, REASON_NOT_FOUND)
+            return FetchResult(
+                "Isi artikel.", "curl_impersonate", None, "Judul", "2025-01-02T00:00:00Z", 20, "ok", "article",
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(topic_harvester, "run_async_worker", fake_worker), \
+                 patch.object(topic_harvester, "fetch_article", side_effect=fake_fetch):
+                asyncio.run(topic_harvester._async_crawl_worker_loop(
+                    worker_id=0,
+                    topic_id="demo",
+                    output_part_file=str(Path(tmp) / "part0.jsonl"),
+                    db_path=str(Path(tmp) / "frontier.db"),
+                    concurrency=1,
+                    limit_per_worker=1,
+                ))
+        self.assertEqual(calls, [
+            "https://www.liputan6.com/news/read/1/a?page=all",
+            "https://www.liputan6.com/news/read/1/a",
+        ])
+        self.assertEqual(captured["record"]["url"], "https://www.liputan6.com/news/read/1/a")
+        self.assertEqual(captured["frontier_url"], "https://www.liputan6.com/news/read/1/a?page=all")
+
+
 class TestLimitDistribution(unittest.TestCase):
     def test_split_limit_gives_remainder_to_leading_cores(self):
         self.assertEqual(topic_harvester._split_limit(10, 3), [4, 3, 3])
@@ -160,7 +212,7 @@ class TestHarvestParentProcesses(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def _run_harvest(self, exitcode):
+    def _run_harvest(self, exitcode, retry_failed=False):
         _FakeProcess.exitcode = exitcode
         created = {}
 
@@ -177,6 +229,7 @@ class TestHarvestParentProcesses(unittest.TestCase):
             topic_harvester.harvest_topic(
                 topic_name="ikn", days=30, cores=3, concurrency=2,
                 limit=10, resume=False, output_override=str(self.out),
+                retry_failed=retry_failed,
             )
         return created["frontier"], _FakeProcess.instances
 
@@ -185,6 +238,10 @@ class TestHarvestParentProcesses(unittest.TestCase):
         limits = [proc.args[5] for proc in processes]
         self.assertEqual(limits, [4, 3, 3])
         self.assertEqual(frontier.reset_calls, 0)
+
+    def test_retry_failed_requeues_dead_rows_before_workers(self):
+        frontier, _ = self._run_harvest(exitcode=0, retry_failed=True)
+        self.assertEqual(frontier.requeue_calls, 1)
 
     def test_nonzero_worker_exitcode_logs_error_and_resets_in_progress(self):
         with self.assertLogs("topic_harvester", level="ERROR") as logs:

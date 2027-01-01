@@ -151,6 +151,10 @@ class TestSportsChannels(unittest.TestCase):
         url_other = "https://www.antaranews.com/berita/12345/olahraga"
         self.assertEqual(normalize_portal_url(url_other), url_other)
 
+    def test_liputan6_url_is_not_rewritten_to_page_all(self):
+        url = "https://www.liputan6.com/news/read/12345/artikel"
+        self.assertEqual(normalize_portal_url(url), url)
+
     def test_antibot_page_detection(self):
         sample_cf = b"<html><head><title>Attention Required! | Cloudflare</title></head></html>"
         self.assertTrue(is_antibot_page(sample_cf))

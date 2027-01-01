@@ -60,6 +60,31 @@ class ArticleLadderTests(unittest.TestCase):
         self.assertEqual(response.precleaned_content, "Baris satu.\nBaris dua.")
         self.assertEqual(response.backend, "headless_browser")
 
+    def test_retries_without_single_page_param_after_404(self):
+        capture = article_ladder._Capture()
+        capture.write("https://x.com/a", 200, "<html>bare</html>", "curl_impersonate")
+        good = FetchResult("Isi artikel.", "curl_impersonate", None, "Judul", "2025-01-01T00:00:00Z")
+        not_found = FetchResult(None, None, "HTTP 404 Not Found")
+
+        class Runtime:
+            def __init__(self):
+                self.calls = []
+
+            def fetch(self, url, domain):
+                self.calls.append((url, domain))
+                if url.endswith("?page=all"):
+                    return not_found, article_ladder._Capture()
+                return good, capture
+
+        runtime = Runtime()
+        with patch.object(article_ladder, "_runtime", return_value=runtime):
+            response = article_ladder.fetch_article_response("https://x.com/a?page=all", "x.com")
+        self.assertEqual(runtime.calls, [
+            ("https://x.com/a?page=all", "x.com"), ("https://x.com/a", "x.com"),
+        ])
+        self.assertEqual(response.url, "https://x.com/a")
+        self.assertEqual(response.precleaned_content, "Isi artikel.")
+
     def test_failure_raises_http_error(self):
         result = FetchResult(None, None, "HTTP 404 Not Found")
         runtime = _FakeRuntime(result)

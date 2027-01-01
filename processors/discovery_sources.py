@@ -94,11 +94,14 @@ class RobotsPolicy:
         with self._lock:
             return origin, self._rules.setdefault(origin, parser)
 
-    def wait(self, url: str, rate_limit_rps: float = 0.0) -> bool:
-        origin, parser = self.parser(url)
-        if not parser.can_fetch(self._user_agent, url):
-            return False
-        delay = parser.crawl_delay(self._user_agent) or self._default_delay
+    def wait(self, url: str, rate_limit_rps: float = 0.0, *, check_robots: bool = True) -> bool:
+        origin = self._origin(url)
+        delay = self._default_delay
+        if check_robots:
+            _, parser = self.parser(url)
+            if not parser.can_fetch(self._user_agent, url):
+                return False
+            delay = parser.crawl_delay(self._user_agent) or self._default_delay
         if rate_limit_rps > 0:
             delay = max(delay, 1.0 / rate_limit_rps)
         if delay <= 0:

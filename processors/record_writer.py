@@ -205,8 +205,8 @@ class JsonlSink:
         self._db_lock = asyncio.Lock()
         self.count = 0
 
-    async def emit(self, record: Dict[str, Any]) -> None:
-        url = record["url"]
+    async def emit(self, record: Dict[str, Any], frontier_url: Optional[str] = None) -> None:
+        url = frontier_url or record["url"]
         async with self._file_lock:
             self._handle.write(json.dumps(record, ensure_ascii=False) + "\n")
             self._handle.flush()

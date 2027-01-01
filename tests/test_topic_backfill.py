@@ -320,31 +320,36 @@ class TopicBackfillTests(TestCase):
         pause.assert_not_called()
         topic_backfill.ROBOTS._rules.clear()
 
-    def test_fetch_page_ignore_robots_skips_robots_check(self):
+    def test_fetch_page_ignore_robots_skips_robots_check_but_keeps_pacing(self):
+        from processors import discovery_sources
         page = requests.Response()
         page.status_code = 200
         page._content = b"<html></html>"
-        with patch.object(topic_backfill.requests, "get", return_value=page) as get, patch.object(
-            topic_backfill, "ROBOTS"
-        ) as robots:
-            response = topic_backfill.fetch_page(
-                "https://example.com/indeks?page=1", ("example.com",), ignore_robots=True,
-            )
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(get.call_count, 1)
-        robots.wait.assert_not_called()
+        page.url = "https://example.com/a"
+        topic_backfill.ROBOTS._rules.clear()
+        topic_backfill.ROBOTS._last.clear()
+        with patch.object(topic_backfill.requests, "get", side_effect=[page, page]) as get, patch.object(
+            discovery_sources, "sleep"
+        ) as pause:
+            topic_backfill.fetch_page("https://example.com/a", ("example.com",), ignore_robots=True)
+            topic_backfill.fetch_page("https://example.com/b", ("example.com",), ignore_robots=True)
+        self.assertEqual(get.call_count, 2)
+        self.assertGreaterEqual(pause.call_count, 1)
+        topic_backfill.ROBOTS._rules.clear()
+        topic_backfill.ROBOTS._last.clear()
 
     def test_fetch_page_ladder_uses_article_ladder_and_skips_robots_when_ignored(self):
         response = SimpleNamespace(url="https://example.com/berita/1", status_code=200)
         with patch.object(topic_backfill, "fetch_article_response", return_value=response) as ladder, patch.object(
             topic_backfill, "ROBOTS"
         ) as robots:
+            robots.wait.return_value = True
             result = topic_backfill.fetch_page(
                 "https://example.com/berita/1", ("example.com",), ignore_robots=True, ladder=True,
             )
         self.assertIs(result, response)
         ladder.assert_called_once_with("https://example.com/berita/1", "example.com")
-        robots.wait.assert_not_called()
+        self.assertFalse(robots.wait.call_args.kwargs["check_robots"])
 
     def test_extract_candidate_uses_ladder_for_live_fetch(self):
         body = "Prabowo membahas kebijakan pangan dalam rapat kabinet di Jakarta. " * 10
@@ -402,6 +407,26 @@ class TopicBackfillTests(TestCase):
             with patch.object(topic_backfill, "discover_for_spec", return_value=[]) as discover:
                 topic_backfill.run_backfill(args)
             self.assertIs(discover.call_args.kwargs.get("respect_robots"), False)
+
+    def test_resume_retries_rss_discovery_after_rate_limit(self):
+        with TemporaryDirectory() as folder:
+            args = self._args(Path(folder), portal=["antaranews.com"], no_archive=True,
+                              query=["Prabowo"], resume=True)
+
+            def limited(domains, queries, start, end, *, state):
+                state.count(domains[0], "resolve_rate_limited")
+                state.defer({"Retry-After": "120"})
+                return []
+
+            with patch.object(topic_backfill, "search_google_news", side_effect=limited) as search:
+                first = topic_backfill.run_backfill(args)
+                second = topic_backfill.run_backfill(args)
+            self.assertEqual(search.call_count, 2)
+            for report in (first, second):
+                self.assertEqual(
+                    report["discovery_sources"]["google_news"]["by_portal"]["antaranews.com"]["status"],
+                    "rate_limited",
+                )
 
     def test_fetch_page_paces_requests_with_registry_rate_limit(self):
         from processors import discovery_sources

@@ -108,6 +108,9 @@ python cli.py topic harvest --topic karhutla --cores 2 --concurrency 25
 # Harvest with date range constraints
 python cli.py topic harvest --topic ikn --days 90 --resume
 
+# Requeue dead frontier rows before starting workers
+python cli.py topic harvest --topic ikn --resume --retry-failed
+
 # Inspect crawl queue and portal breakdown statistics
 python cli.py topic harvest --topic sports --stats
 ```
@@ -139,6 +142,10 @@ topic settings to checkpoint completed discovery and article work in
 imported sources are skipped on resume, while failed fetches remain eligible
 for another attempt. Each run writes `<dataset stem>.heartbeat.json` and logs
 `backfill stage=` progress lines.
+When a URL carrying `page=all` or `single=1` yields no content, backfill
+retries the bare URL without those parameters; harvest does the same when the
+fetch returns 404. `--ignore-robots` skips the robots.txt permission check but
+keeps portal rate-limit pacing.
 Use `--audit-out audit.jsonl` to record each candidate's discovery sources,
 fetch attempts, extraction outcome, reuse, and final corpus membership.
 
@@ -190,6 +197,11 @@ counts, resolved and deferred links, cache hits, and remaining cooldown seconds.
 Each source also lists the verification outcomes of the candidates it supplied.
 An article discovered by multiple sources contributes to each source's counts.
 Other discovery sources can continue while Google News is paused.
+Feed items whose title does not match a query term (or at least two words of a
+multi-word term) are filtered before publisher URL resolution. Links still
+unresolved at the end of a run are persisted as deferred and retried on later
+runs; a rate-limited RSS discovery is not marked complete in the backfill
+checkpoint.
 
 ### Archive coverage audit and Wayback candidates
 
@@ -495,7 +507,7 @@ scrap-anything/
 │   ├── solopos_archive.py       Solopos Pusat Data listing discovery
 │   ├── topic_backfill.py        Historical discovery and backfill for any topic
 │   └── topic_harvester.py       Topic-agnostic 2-core and 4-core multi-process harvester
-├── tests/                       Comprehensive test suite (723 unit and integration tests)
+├── tests/                       Comprehensive test suite (732 unit and integration tests)
 ├── cli.py                       Unified command line interface
 ├── CLAUDE.md                    Developer guidance and architectural invariants
 ├── doctor.py                    Dependency and channel health diagnostics
@@ -511,7 +523,7 @@ Execute the complete test suite:
 python -m unittest discover tests
 ```
 
-All 723 unit and integration tests must pass before committing changes.
+All 732 unit and integration tests must pass before committing changes.
 
 ## License
 

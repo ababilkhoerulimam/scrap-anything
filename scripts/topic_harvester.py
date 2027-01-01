@@ -12,6 +12,7 @@ import json
 import logging
 from multiprocessing import Process
 import sys
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -29,8 +30,9 @@ from processors.dapt import sanitize_dapt_text
 from processors.content_policy import MIN_BODY_CHARS, warn_deprecated_quality_threshold
 from processors.crawl_frontier import CrawlFrontier
 from processors.cli_support import configure_proxy
-from processors.fetch_pipeline import EscalationBudget, fetch_article
+from processors.fetch_pipeline import EscalationBudget, REASON_NOT_FOUND, fetch_article
 from processors.record_writer import MIN_QUALITY_CHARS, build_topic_record
+from processors.url_filters import strip_single_page_params
 from processors.topic_config import TopicConfig, load_topic_config
 from processors.archive_registry import load_archive_registry
 from processors.discovery import (
@@ -281,21 +283,32 @@ async def _async_crawl_worker_loop(
     budget = EscalationBudget()
 
     async def _process_item(item: Dict[str, Any], sink) -> None:
-        norm_url = normalize_portal_url(item["url"])
+        source_url = item["url"]
+        norm_url = normalize_portal_url(source_url)
         portal = item.get("portal", "unknown")
-        result = await fetch_article(
-            session,
-            curl_backend,
-            channel,
-            norm_url,
-            min_content_length=MIN_BODY_CHARS,
-            fallback_min_content_length=MIN_BODY_CHARS,
-            wp_api_base=wp_api_base_for(urlparse(norm_url).netloc.replace("www.", "")),
-            budget=budget,
-            breaker=breaker,
-        )
+
+        async def fetch(target_url: str):
+            return await fetch_article(
+                session,
+                curl_backend,
+                channel,
+                target_url,
+                min_content_length=MIN_BODY_CHARS,
+                fallback_min_content_length=MIN_BODY_CHARS,
+                wp_api_base=wp_api_base_for(urlparse(target_url).netloc.replace("www.", "")),
+                budget=budget,
+                breaker=breaker,
+            )
+
+        result = await fetch(norm_url)
+        if result.content is None and result.reason == REASON_NOT_FOUND:
+            bare_url = strip_single_page_params(norm_url)
+            if bare_url != norm_url:
+                retry = await fetch(bare_url)
+                if retry.content is not None:
+                    norm_url, result = bare_url, retry
         if result.content is None:
-            await sink.fail(norm_url, result.reason)
+            await sink.fail(source_url, result.reason)
             return
         await sink.emit(build_topic_record(
             url=norm_url,
@@ -311,7 +324,7 @@ async def _async_crawl_worker_loop(
             window_start=window_start,
             window_end=window_end,
             archive_date=item.get("archive_date", ""),
-        ))
+        ), frontier_url=source_url)
 
     try:
         await run_async_worker(
@@ -374,6 +387,7 @@ def harvest_topic(
     resume: bool = False,
     stats_only: bool = False,
     output_override: Optional[str] = None,
+    retry_failed: bool = False,
 ):
     """
     Orchestrates topic discovery and 2-Core Multi-Process Async extraction.
@@ -411,6 +425,10 @@ def harvest_topic(
     if resume:
         reset_count = frontier.reset_in_progress()
         logger.info("[*] Resume active: reset %s previously in_progress URLs to pending", reset_count)
+    if retry_failed:
+        deadline = (datetime.now(timezone.utc) + timedelta(seconds=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        requeued = frontier.requeue_dead(deadline)
+        logger.info("retry_failed requeued=%s", requeued)
 
     if not resume:
         logger.info(f"[*] Starting discovery phase for topic '{topic_id}' (past {days} days)...")

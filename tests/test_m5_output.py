@@ -180,7 +180,7 @@ class FetchDateTests(unittest.TestCase):
         record = {}
 
         class FakeSink:
-            async def emit(self, rec):
+            async def emit(self, rec, **kwargs):
                 record.update(rec)
 
             async def fail(self, url, reason):
@@ -220,7 +220,7 @@ class FetchDateTests(unittest.TestCase):
         record = {}
 
         class FakeSink:
-            async def emit(self, rec):
+            async def emit(self, rec, **kwargs):
                 record.update(rec)
 
             async def fail(self, url, reason):

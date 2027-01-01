@@ -67,12 +67,14 @@ class NewsSearchState:
         self._lock = Lock()
         self._stats = defaultdict(Counter)
         self._resolved = {}
+        self._deferred = {}
         self._retry_at = 0.0
         if self.database is not None:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             with closing(sqlite3.connect(self.database)) as db, db:
                 db.execute("CREATE TABLE IF NOT EXISTS links (source TEXT PRIMARY KEY, publisher TEXT NOT NULL)")
                 db.execute("CREATE TABLE IF NOT EXISTS rate_limit (id INTEGER PRIMARY KEY, retry_at REAL NOT NULL)")
+                db.execute("CREATE TABLE IF NOT EXISTS deferred (source TEXT PRIMARY KEY, domain TEXT NOT NULL, payload TEXT NOT NULL)")
 
     def count(self, domain, metric, amount=1):
         with self._lock:
@@ -115,13 +117,42 @@ class NewsSearchState:
                 with closing(sqlite3.connect(self.database)) as db, db:
                     db.execute("INSERT OR REPLACE INTO links VALUES (?, ?)", (link, url))
 
+    def defer_links(self, items):
+        with self._lock:
+            for item in items:
+                self._deferred[item["link"]] = item
+            if self.database is not None:
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    db.executemany(
+                        "INSERT OR REPLACE INTO deferred VALUES (?, ?, ?)",
+                        [(item["link"], item["query_domain"], json.dumps(item, ensure_ascii=False)) for item in items],
+                    )
+
+    def deferred_links(self):
+        with self._lock:
+            items = dict(self._deferred)
+            if self.database is not None:
+                with closing(sqlite3.connect(self.database)) as db:
+                    for source, payload in db.execute("SELECT source, payload FROM deferred ORDER BY rowid"):
+                        items.setdefault(source, json.loads(payload))
+            return list(items.values())
+
+    def clear_deferred(self, links):
+        with self._lock:
+            for link in links:
+                self._deferred.pop(link, None)
+            if self.database is not None and links:
+                with closing(sqlite3.connect(self.database)) as db, db:
+                    db.executemany("DELETE FROM deferred WHERE source = ?", [(link,) for link in links])
+
     def report(self):
         retry_after = self.retry_after()
         with self._lock:
             domains = {domain: dict(stats) for domain, stats in sorted(self._stats.items())}
         for stats in domains.values():
             for key in ("feeds_requested", "rss_items", "unique_links", "resolve_attempted", "resolved_urls",
-                        "resolution_cache_hits", "resolve_rate_limited", "resolve_deferred", "candidates"):
+                        "resolution_cache_hits", "resolve_rate_limited", "resolve_deferred", "candidates",
+                        "items_filtered", "deferred_retried", "deferred_pending"):
                 stats.setdefault(key, 0)
             if any(stats.get(key) for key in ("feed_rate_limited", "feeds_deferred", "resolve_rate_limited", "resolve_deferred")):
                 stats.update(status="rate_limited", retry_after_seconds=retry_after)
@@ -205,6 +236,26 @@ def _parse_feed(body: bytes) -> Optional[List[Dict[str, str]]]:
             "published_date": published,
         })
     return items
+
+
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def _title_relevant(title: str, queries: Sequence[str]) -> bool:
+    """True when the RSS title shares a query term or at least two words of a multi-word term."""
+    text = (title or "").lower()
+    if not text:
+        return False
+    for query in queries:
+        term = str(query).strip().lower()
+        if not term:
+            continue
+        if re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", text):
+            return True
+        tokens = [token for token in _WORD_RE.findall(term) if len(token) >= 4]
+        if len(tokens) >= 2 and sum(1 for token in tokens if token in text) >= 2:
+            return True
+    return False
 
 
 def _extract_resolved_url(text: str) -> Optional[str]:
@@ -388,6 +439,9 @@ def search_google_news(
             state.count(domain, "rss_items", len(items))
             for item in items[:max_results_per_query]:
                 link = item["link"]
+                if not _title_relevant(item["title"], queries):
+                    state.count(domain, "items_filtered")
+                    continue
                 if link in seen_links:
                     continue
                 if item["source_url"] and not _host_allowed(item["source_url"], allowed):
@@ -397,6 +451,12 @@ def search_google_news(
                 item["query_domain"] = domain
                 pending.append(item)
                 state.count(domain, "unique_links")
+    for item in state.deferred_links():
+        if item.get("query_domain") not in allowed or item["link"] in seen_links:
+            continue
+        seen_links.add(item["link"])
+        pending.append(item)
+        state.count(item["query_domain"], "deferred_retried")
     if not pending:
         return []
     def resolve(item):
@@ -404,10 +464,10 @@ def search_google_news(
         url = state.cached_url(link)
         if url:
             state.count(domain, "resolution_cache_hits")
-            return url
+            return url, False
         if state.retry_after():
             state.count(domain, "resolve_deferred")
-            return None
+            return None, True
         state.count(domain, "resolve_attempted")
         deferred = False
 
@@ -430,25 +490,41 @@ def search_google_news(
             state.count(domain, "resolved_urls")
             if _host_allowed(url, allowed) and not is_listing_url(url):
                 state.save_url(link, url)
-        elif not deferred:
-            state.count(domain, "resolve_failed")
-        return url
+            return url, False
+        if deferred:
+            return None, True
+        state.count(domain, "resolve_failed")
+        return None, False
 
     with ThreadPoolExecutor(max_workers=max(1, resolve_workers)) as pool:
         resolved = list(pool.map(resolve, pending))
     results: List[Dict[str, str]] = []
-    for item, url in zip(pending, resolved):
+    still_deferred: List[Dict[str, str]] = []
+    settled_links: List[str] = []
+    for item, (url, was_deferred) in zip(pending, resolved):
         if not url:
+            if was_deferred:
+                still_deferred.append(item)
+            else:
+                settled_links.append(item["link"])
             continue
         domain = item["query_domain"]
         if not _host_allowed(url, allowed) or is_listing_url(url):
             state.count(domain, "resolved_url_rejected")
+            settled_links.append(item["link"])
             continue
         state.count(domain, "candidates")
+        settled_links.append(item["link"])
         results.append({
             "url": url,
             "title": item["title"],
             "published_date": item["published_date"],
             "provenance": item["provenance"],
         })
+    if settled_links:
+        state.clear_deferred(settled_links)
+    if still_deferred:
+        state.defer_links(still_deferred)
+        for item in still_deferred:
+            state.count(item["query_domain"], "deferred_pending")
     return results

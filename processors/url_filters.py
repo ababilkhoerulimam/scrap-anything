@@ -7,7 +7,7 @@ shared by discovery and the fetch gate keeps both ends consistent.
 """
 
 from typing import Final
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 ARTICLE: Final = "article"
 LISTING: Final = "listing"
@@ -77,3 +77,21 @@ def classify_url(url: str) -> str:
 def is_listing_url(url: str) -> bool:
     """True when the URL points at a tag, index, category, search, or root page."""
     return classify_url(url) == LISTING
+
+
+_SINGLE_PAGE_QUERY: Final = frozenset({("page", "all"), ("single", "1")})
+
+
+def strip_single_page_params(url: str) -> str:
+    """Removes page=all and single=1 query params added for single-page extraction."""
+    try:
+        parts = urlsplit(url or "")
+    except ValueError:
+        return url
+    if not parts.query:
+        return url
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    kept = [(key, value) for key, value in pairs if (key.lower(), value.lower()) not in _SINGLE_PAGE_QUERY]
+    if len(kept) == len(pairs):
+        return url
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(kept), parts.fragment))
