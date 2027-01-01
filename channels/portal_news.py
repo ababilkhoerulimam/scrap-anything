@@ -450,7 +450,9 @@ class PortalNewsChannel(SportsChannel):
 
     name = "portal_news"
     description = "Portal Berita Olahraga Indonesia (Antara, Detik, Republika)"
-    backends = ["rss_parser", "curl_impersonate", "jina_reader", "direct_http", "headless_browser"]
+    # rss_parser serves search()/check() over feeds; extract() takes one article URL
+    # and has no RSS branch, so it is not an extract backend.
+    backends = ["curl_impersonate", "jina_reader", "direct_http", "headless_browser"]
     tier = 0
 
     def __init__(self):
@@ -546,6 +548,7 @@ class PortalNewsChannel(SportsChannel):
                                     "title": extract_title(html, normalized_url),
                                     "backend": "curl_impersonate",
                                     "status": "success",
+                                    "paragraph_ratio": paragraph_text_ratio(html),
                                 }
                 except Exception:
                     pass
@@ -620,6 +623,7 @@ class PortalNewsChannel(SportsChannel):
                             "backend": "direct_http",
                             "status": "success",
                             "pages_harvested": len(content_parts),
+                            "paragraph_ratio": paragraph_text_ratio(raw_html_first_page),
                         }
                 except Exception:
                     continue

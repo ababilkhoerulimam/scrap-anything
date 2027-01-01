@@ -134,6 +134,37 @@ class TestEscalationLadder(unittest.TestCase):
         self.assertEqual(second.backend, "direct_http")
         self.assertEqual(headless.calls, 1)
 
+    def test_headless_listing_page_is_rejected(self):
+        listing_text = "\n".join(f"Headline pendek berita nomor {n}" for n in range(1, 10))
+        listing_html = "<html><body>" + "".join(
+            f"<div>Headline pendek berita nomor {n}</div>" for n in range(1, 10)
+        ) + "</body></html>"
+        curl = FakeCurl([(403, "")])
+        channel = FakeChannel({"status": "failed", "content": ""})
+        headless = FakeHeadless({
+            "status": "success",
+            "content": listing_text,
+            "backend": "headless_browser",
+            "html": listing_html,
+        })
+        res = self._run(curl, channel, EscalationBudget(2, 2), headless=headless)
+        self.assertIsNone(res.content)
+        self.assertEqual(res.label, "listing_page")
+
+    def test_headless_normal_article_still_passes(self):
+        html = "<html><body><p>" + ARTICLE_TEXT + "</p></body></html>"
+        curl = FakeCurl([(403, "")])
+        channel = FakeChannel({"status": "failed", "content": ""})
+        headless = FakeHeadless({
+            "status": "success",
+            "content": ARTICLE_TEXT,
+            "backend": "headless_browser",
+            "html": html,
+        })
+        res = self._run(curl, channel, EscalationBudget(2, 2), headless=headless)
+        self.assertIsNone(res.reason)
+        self.assertEqual(res.backend, "headless_browser")
+
     def test_short_page_does_not_trigger_escalation(self):
         curl = FakeCurl([(200, "<html><body><p>pendek</p></body></html>")])
         channel = FakeChannel({"status": "success", "content": ARTICLE_TEXT, "backend": "direct_http"})

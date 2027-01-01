@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from processors import discovery, portal_catalog
+from processors.archive_registry import ArchiveSpec
 from processors.crawl_frontier import CrawlFrontier
 from processors.fetch_pipeline import FetchResult
 from processors.portal_catalog import ResolvedPortal
@@ -282,6 +284,103 @@ class TestProbeWpRest(unittest.TestCase):
         with patch.object(portal_catalog.default_http_client, "fetch", side_effect=fake_network):
             self.assertFalse(portal_catalog.probe_wp_rest("flaky.example.com"))
         self.assertNotIn("flaky.example.com", json.loads(self.cache.read_text(encoding="utf-8")))
+
+    def test_wp_api_base_for_reads_probe_cache_without_network(self):
+        self.cache.write_text(json.dumps({"probe-only.test": True}), encoding="utf-8")
+        portal_catalog.reset_wp_probe_cache()
+        with patch.object(portal_catalog.default_http_client, "fetch", side_effect=AssertionError("network")):
+            base = portal_catalog.wp_api_base_for("probe-only.test")
+        self.assertEqual(base, "https://probe-only.test/wp-json/wp/v2")
+
+    def test_wp_api_base_for_ignores_false_and_missing_probe_cache(self):
+        self.cache.write_text(json.dumps({"probe-only.test": False}), encoding="utf-8")
+        portal_catalog.reset_wp_probe_cache()
+        with patch.object(portal_catalog.default_http_client, "fetch", side_effect=AssertionError("network")):
+            self.assertIsNone(portal_catalog.wp_api_base_for("probe-only.test"))
+            self.assertIsNone(portal_catalog.wp_api_base_for("never-probed.test"))
+
+    def test_fingerprint_still_resolves_when_probe_cache_absent(self):
+        self.cache.unlink(missing_ok=True)
+        portal_catalog.reset_wp_probe_cache()
+        with patch.object(portal_catalog.default_http_client, "fetch", side_effect=AssertionError("network")):
+            base = portal_catalog.wp_api_base_for("beritajatim.com")
+        self.assertIsNotNone(base)
+
+
+class TestPortalCatalogErrors(unittest.TestCase):
+    def test_invalid_fingerprints_json_raises_clear_value_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "fingerprints.json"
+            bad.write_text("{not json", encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                portal_catalog.PortalCatalogRegistry(
+                    catalog_file=root / "absent.json",
+                    fingerprints_file=bad,
+                )
+        self.assertIn("fingerprints.json", str(ctx.exception))
+
+    def test_invalid_catalog_json_raises_clear_value_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bad = root / "catalog.json"
+            bad.write_text("{not json", encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                portal_catalog.PortalCatalogRegistry(
+                    catalog_file=bad,
+                    fingerprints_file=root / "absent.json",
+                )
+        self.assertIn("catalog.json", str(ctx.exception))
+
+    def test_unknown_preset_raises_value_error_with_preset_name(self):
+        cfg = TopicConfig.model_validate({
+            "topic": {"id": "demo", "name": "Demo"},
+            "keywords": ["amran"],
+            "portals": {"presets": ["does_not_exist"]},
+        })
+        with self.assertRaises(ValueError) as ctx:
+            portal_catalog.resolve_topic_portals(cfg, catalog=portal_catalog.PortalCatalogRegistry())
+        self.assertIn("does_not_exist", str(ctx.exception))
+
+
+class TestArchiveDiscoveryDayPagination(unittest.TestCase):
+    def test_old_urls_on_first_page_do_not_stop_next_day_pagination(self):
+        spec = ArchiveSpec(
+            domain="kompas.com",
+            template_url="https://indeks.kompas.com/?date={day:%Y-%m-%d}&page={page}",
+            article_regex=re.compile(r"/read/\d{4}/\d{2}/\d{2}/\d+/"),
+            max_pages=2,
+            date_in_url=True,
+        )
+        day1_url = "https://nasional.kompas.com/read/2026/12/20/1001/amran-hari-pertama-panen"
+        day2_url = "https://nasional.kompas.com/read/2026/12/21/1002/amran-hari-kedua-panen"
+        pages = {
+            "https://indeks.kompas.com/?date=2026-12-20&page=1": (
+                f'<h2><a href="{day1_url}">Amran tinjau panen hari pertama</a></h2>'
+            ),
+            "https://indeks.kompas.com/?date=2026-12-21&page=1": (
+                f'<h2><a href="{day1_url}">Amran tinjau panen hari pertama</a></h2>'
+            ),
+            "https://indeks.kompas.com/?date=2026-12-21&page=2": (
+                f'<h2><a href="{day2_url}">Amran tinjau panen hari kedua</a></h2>'
+            ),
+        }
+
+        def fake_fetch(url, form_data=None, timeout=12.0):
+            return pages.get(url, "<html></html>")
+
+        with patch.object(discovery, "_fetch_index_html", side_effect=fake_fetch):
+            items = discovery.discover_archive_pages(
+                domain="kompas.com",
+                spec=spec,
+                start_date="2026-12-20",
+                end_date="2026-12-21",
+                keywords=["amran"],
+            )
+        urls = [item["url"] for item in items]
+        self.assertEqual(len(urls), 2)
+        self.assertTrue(any("amran-hari-pertama-panen" in url for url in urls))
+        self.assertTrue(any("amran-hari-kedua-panen" in url for url in urls))
 
 
 class TestDiscoverIntegration(unittest.TestCase):

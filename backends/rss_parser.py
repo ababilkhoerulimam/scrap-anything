@@ -5,6 +5,7 @@ Provides lightweight XML/Atom stream parsing with zero API dependencies.
 
 import xml.etree.ElementTree as ET
 import urllib.request
+import copy
 import re
 import time
 from typing import List, Dict, Any, Tuple, Optional
@@ -85,7 +86,7 @@ class RssParserBackend:
         if feed_url in self._feed_cache:
             ts, cached_articles = self._feed_cache[feed_url]
             if (now - ts) < self.cache_ttl:
-                return cached_articles
+                return copy.deepcopy(cached_articles)
 
         req = urllib.request.Request(
             feed_url,
@@ -143,7 +144,7 @@ class RssParserBackend:
                     })
 
             if articles:
-                self._feed_cache[feed_url] = (now, articles)
+                self._feed_cache[feed_url] = (now, copy.deepcopy(articles))
 
         except Exception:
             pass

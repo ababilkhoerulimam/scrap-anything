@@ -28,9 +28,13 @@ def parse_published_date(value: Any) -> Optional[datetime]:
         return None
     try:
         stamp = isoparse(value[:10].replace("/", "-") + value[10:])
+        return stamp.astimezone(WIB) if stamp.utcoffset() is not None else stamp.replace(tzinfo=WIB)
     except (ValueError, OverflowError):
         return None
-    return stamp.astimezone(WIB) if stamp.utcoffset() is not None else stamp.replace(tzinfo=WIB)
+
+
+def _utc_z(stamp: datetime) -> str:
+    return stamp.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _jsonld_dates(payload: Any) -> Optional[List[str]]:
@@ -105,5 +109,8 @@ def published_date_from_html(html: str) -> str:
     for value in dates:
         stamp = parse_published_date(value)
         if stamp is not None:
-            return stamp.isoformat()
+            try:
+                return _utc_z(stamp)
+            except (ValueError, OverflowError):
+                continue
     return ""

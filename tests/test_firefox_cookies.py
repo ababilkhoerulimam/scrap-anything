@@ -38,6 +38,9 @@ class ExtractCookiesTests(unittest.TestCase):
                 ("www.youtube.com", "VISITOR_INFO1_LIVE", "visitor-value"),
                 ("x.com", "auth_token", "twitter-token"),
                 ("x.com", "ct0", "csrf-token"),
+                ("netflix.com", "auth_token", "netflix-token"),
+                ("netflix.com", "ct0", "netflix-csrf"),
+                ("notyoutube.com", "SID", "not-youtube"),
                 ("example.com", "sessionid", "nope"),
             ],
         )
@@ -66,6 +69,20 @@ class ExtractCookiesTests(unittest.TestCase):
 
     def test_empty_domain_list_returns_empty(self):
         self.assertEqual(extract_cookies([], profile=self.profile), {})
+
+    def test_hosts_containing_domain_as_substring_are_excluded(self):
+        cookies = extract_cookies(["x.com"], profile=self.profile)
+        self.assertEqual(set(cookies), {"x.com"})
+        youtube = extract_cookies(["youtube.com"], profile=self.profile)
+        self.assertNotIn("notyoutube.com", youtube)
+
+    def test_twitter_wrapper_does_not_take_tokens_from_other_hosts(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("TWITTER_AUTH_TOKEN", "TWITTER_CT0")}
+        env["FIREFOX_PROFILE_DIR"] = str(self.profile)
+        with patch.dict(os.environ, env, clear=True):
+            tokens = extract_firefox_twitter_tokens()
+        self.assertEqual(tokens["auth_token"], "twitter-token")
+        self.assertEqual(tokens["ct0"], "csrf-token")
 
     def test_profile_without_database_returns_empty(self):
         empty = self.root / "empty"

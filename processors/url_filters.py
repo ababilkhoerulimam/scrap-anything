@@ -7,13 +7,18 @@ shared by discovery and the fetch gate keeps both ends consistent.
 """
 
 from typing import Final
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 ARTICLE: Final = "article"
 LISTING: Final = "listing"
 UNKNOWN: Final = "unknown"
 
 REASON_LISTING_PAGE: Final = "Listing page URL"
+
+# Query keys that mark an aggregated or paginated listing page.
+_LISTING_QUERY_KEYS: Final = frozenset({"page", "paged", "s", "search", "q"})
+# ?page=all is appended by normalize_portal_url to article URLs for single-page extraction.
+_ARTICLE_PAGE_VALUES: Final = frozenset({"all"})
 
 # Path segments that mark a page aggregating other articles.
 _LISTING_SEGMENTS: Final = frozenset({
@@ -58,6 +63,13 @@ def classify_url(url: str) -> str:
     if not segments:
         return LISTING
     if any(seg in _LISTING_SEGMENTS for seg in segments):
+        return LISTING
+    for key, value in parse_qsl(parsed.query, keep_blank_values=True):
+        name = key.lower()
+        if name not in _LISTING_QUERY_KEYS:
+            continue
+        if name in {"page", "paged"} and value.strip().lower() in _ARTICLE_PAGE_VALUES:
+            continue
         return LISTING
     return ARTICLE
 

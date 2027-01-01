@@ -139,10 +139,10 @@ class TestFetchArticleLadder(unittest.TestCase):
 
     def test_fallback_threshold_is_separate_from_direct(self):
         curl = FakeCurlBackend([(200, '<html><body><p>pendek</p></body></html>')])
-        channel = FakeChannel({'status': 'success', 'content': 'x' * 20})
+        channel = FakeChannel({'status': 'success', 'content': 'x' * 130})
         res = self._run(curl, channel, min_length=150, fallback_min_length=1)
         self.assertIsNone(res.reason)
-        self.assertEqual(len(res.content), 20)
+        self.assertEqual(len(res.content), 130)
 
     def test_dateline_is_stripped_before_the_length_gate(self):
         # 32 chars before normalization, 22 after: the gate must see the 22.
@@ -192,10 +192,17 @@ class TestFetchArticleLadder(unittest.TestCase):
         # "low" now means a photo caption or an ad-interleaved body. A short
         # clean paragraph is a fragment, and length no longer decides its label.
         curl = FakeCurlBackend([(200, '<html><body><p>pendek</p></body></html>')])
-        channel = FakeChannel({'status': 'success', 'content': 'x' * 20})
+        channel = FakeChannel({'status': 'success', 'content': 'x' * 130})
         res = self._run(curl, channel, min_length=150, fallback_min_length=1)
         self.assertEqual(res.quality, "ok")
-        self.assertEqual(res.content_chars, 20)
+        self.assertEqual(res.content_chars, 130)
+
+    def test_body_below_min_body_chars_is_rejected(self):
+        curl = FakeCurlBackend([(200, '<html><body><p>pendek</p></body></html>')])
+        channel = FakeChannel({'status': 'success', 'content': 'x'})
+        res = self._run(curl, channel, min_length=150, fallback_min_length=1)
+        self.assertIsNone(res.content)
+        self.assertEqual(res.reason, REASON_TOO_SHORT)
 
     def test_min_quality_chars_no_longer_changes_the_label(self):
         curl = FakeCurlBackend([(200, ARTICLE_HTML)])
@@ -240,6 +247,33 @@ class TestFetchArticleLadder(unittest.TestCase):
         self.assertIsNone(res.content)
         self.assertEqual(res.label, READER_ENVELOPE)
         self.assertEqual(channel.calls, 1)
+
+    def test_channel_listing_page_is_rejected_with_paragraph_ratio(self):
+        listing = "\n".join(f"Headline pendek berita nomor {n}" for n in range(1, 10))
+        curl = FakeCurlBackend([(200, '<html><body><p>pendek</p></body></html>')])
+        channel = FakeChannel({
+            'status': 'success',
+            'content': listing,
+            'backend': 'direct_http',
+            'paragraph_ratio': 0.0,
+        })
+        res = self._run(curl, channel, min_length=150, fallback_min_length=1)
+        self.assertIsNone(res.content)
+        self.assertEqual(res.reason, REASON_REJECTED)
+        self.assertEqual(res.label, 'listing_page')
+
+    def test_channel_article_with_paragraph_ratio_still_passes(self):
+        body = "Sepak bola Indonesia berkembang pesat di kancah regional dan internasional. " * 3
+        curl = FakeCurlBackend([(200, '<html><body><p>pendek</p></body></html>')])
+        channel = FakeChannel({
+            'status': 'success',
+            'content': body,
+            'backend': 'direct_http',
+            'paragraph_ratio': 0.9,
+        })
+        res = self._run(curl, channel, min_length=150, fallback_min_length=1)
+        self.assertIsNone(res.reason)
+        self.assertEqual(res.label, ARTICLE)
 
 
 CANONICAL_RECORD_KEYS = {

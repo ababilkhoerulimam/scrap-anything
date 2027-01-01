@@ -13,9 +13,28 @@ _SUFFIX_MULTIPLIERS = {
     "b": 1_000_000_000,
 }
 
-_NUMBER = re.compile(r"(\d[\d.,]*)")
-_DOT_GROUPED = re.compile(r"\d{1,3}(?:\.\d{3})+")
-_COMMA_GROUPED = re.compile(r"\d{1,3}(?:,\d{3})+")
+_NUMBER = re.compile(r"([-+]?\d[\d.,]*)")
+
+
+def _parse_number(raw: str) -> float:
+    """Parses a digit string whose separators may be thousands or decimal.
+
+    The last separator is decimal when 1-2 digits follow it; otherwise every
+    separator is a thousands separator.
+    """
+    sign = 1.0
+    if raw[0] in "+-":
+        if raw[0] == "-":
+            sign = -1.0
+        raw = raw[1:]
+    last_sep = max(raw.rfind("."), raw.rfind(","))
+    if last_sep == -1:
+        return sign * float(raw)
+    digits_after = len(raw) - last_sep - 1
+    if 1 <= digits_after <= 2:
+        integer_part = re.sub(r"[.,]", "", raw[:last_sep])
+        return sign * float(f"{integer_part}.{raw[last_sep + 1:]}")
+    return sign * float(re.sub(r"[.,]", "", raw))
 
 
 def parse_count(value: Any) -> int:
@@ -44,14 +63,5 @@ def parse_count(value: Any) -> int:
     rest = text[match.end():].strip()
     suffix = rest.split()[0] if rest else ""
     multiplier = _SUFFIX_MULTIPLIERS.get(suffix, 1)
-
-    if multiplier != 1:
-        number = float(raw.replace(",", "."))
-    elif _DOT_GROUPED.fullmatch(raw):
-        number = float(raw.replace(".", ""))
-    elif _COMMA_GROUPED.fullmatch(raw):
-        number = float(raw.replace(",", ""))
-    else:
-        number = float(raw.replace(",", "."))
-
+    number = _parse_number(raw)
     return int(round(number * multiplier))

@@ -69,23 +69,34 @@ class PortalCatalogRegistry:
             try:
                 with open(self.fingerprints_file, "r", encoding="utf-8") as f:
                     fp_list = json.load(f)
-                    for item in fp_list:
-                        dom = item.get("domain", "").lower()
-                        if dom:
-                            self._fingerprints[dom] = item
-            except Exception:
-                pass
+            except (OSError, ValueError) as exc:
+                raise ValueError(f"Invalid fingerprints JSON in {self.fingerprints_file}: {exc}") from exc
+            if not isinstance(fp_list, list):
+                raise ValueError(f"Fingerprints file {self.fingerprints_file} must contain a JSON list")
+            for item in fp_list:
+                if not isinstance(item, dict):
+                    raise ValueError(f"Fingerprints file {self.fingerprints_file} has a non-object entry")
+                dom = str(item.get("domain", "")).lower()
+                if dom:
+                    self._fingerprints[dom] = item
 
         if self.catalog_file.exists():
             try:
                 with open(self.catalog_file, "r", encoding="utf-8") as f:
                     cat_data = json.load(f)
-                    for item in cat_data.get("portals", []):
-                        dom = item.get("domain", "").lower()
-                        if dom:
-                            self._catalog[dom] = item
-            except Exception:
-                pass
+            except (OSError, ValueError) as exc:
+                raise ValueError(f"Invalid catalog JSON in {self.catalog_file}: {exc}") from exc
+            if not isinstance(cat_data, dict):
+                raise ValueError(f"Catalog file {self.catalog_file} must contain a JSON object")
+            portals = cat_data.get("portals", [])
+            if not isinstance(portals, list):
+                raise ValueError(f"Catalog file {self.catalog_file} field 'portals' must be a list")
+            for item in portals:
+                if not isinstance(item, dict):
+                    raise ValueError(f"Catalog file {self.catalog_file} has a non-object portal entry")
+                dom = str(item.get("domain", "")).lower()
+                if dom:
+                    self._catalog[dom] = item
 
 
     def resolve_domain(self, domain: str, overrides: Optional[Dict[str, Any]] = None) -> ResolvedPortal:
@@ -147,9 +158,10 @@ _wp_probe_cache: Optional[Dict[str, bool]] = None
 
 
 def reset_wp_probe_cache() -> None:
-    """Drops the in-memory probe cache."""
+    """Drops the in-memory probe cache and the derived WP-REST base cache."""
     global _wp_probe_cache
     _wp_probe_cache = None
+    _wp_api_cache.clear()
 
 
 def _load_wp_probe_cache() -> Dict[str, bool]:
@@ -173,6 +185,13 @@ def _save_wp_probe_cache(cache: Dict[str, bool]) -> None:
         pass
 
 
+def _normalize_domain(domain: str) -> str:
+    dom = (domain or "").strip().lower()
+    if "://" in dom:
+        dom = dom.split("://", 1)[1]
+    return dom.split("/")[0].split(":")[0]
+
+
 def probe_wp_rest(
     domain: str,
     wp_api_base: Optional[str] = None,
@@ -185,10 +204,7 @@ def probe_wp_rest(
     WP_PROBE_CACHE_PATH so each domain is probed once. A network error is not
     cached, so a transient failure does not blacklist a portal.
     """
-    dom = (domain or "").strip().lower()
-    if "://" in dom:
-        dom = dom.split("://", 1)[1]
-    dom = dom.split("/")[0].split(":")[0]
+    dom = _normalize_domain(domain)
     if not dom:
         return False
     cache = _load_wp_probe_cache()
@@ -230,6 +246,19 @@ def _lookup_wp_portal(domain: str, catalog: PortalCatalogRegistry) -> Optional[R
     return None
 
 
+def _probed_wp_api_base(domain: str) -> Optional[str]:
+    """Returns the default WP-REST base when the cached probe marked the domain WP."""
+    cache = _load_wp_probe_cache()
+    if not cache:
+        return None
+    labels = domain.split(".")
+    for index in range(len(labels) - 1):
+        candidate = ".".join(labels[index:])
+        if cache.get(candidate) is True:
+            return f"https://{candidate}/wp-json/wp/v2"
+    return None
+
+
 def wp_api_base_for(
     domain: str,
     catalog: Optional[PortalCatalogRegistry] = None,
@@ -239,17 +268,20 @@ def wp_api_base_for(
     Single source of truth for "can this portal give us the article as JSON". The
     adapter check matters: resolve_domain always fills wp_api_base with a guessed
     default, but only a fingerprinted has_wp_json portal actually serves it.
+    Cached probe results from probe_wp_rest() are consulted without network I/O.
     """
-    key = (domain or "").strip().lower()
+    key = _normalize_domain(domain)
     if not key:
         return None
     if catalog is not None:
         portal = _lookup_wp_portal(key, catalog)
-        return portal.wp_api_base if portal else None
-    if key not in _wp_api_cache:
-        portal = _lookup_wp_portal(key, default_catalog)
-        _wp_api_cache[key] = portal.wp_api_base if portal else None
-    return _wp_api_cache[key]
+        return portal.wp_api_base if portal else _probed_wp_api_base(key)
+    if key in _wp_api_cache and _wp_api_cache[key]:
+        return _wp_api_cache[key]
+    portal = _lookup_wp_portal(key, default_catalog)
+    base = portal.wp_api_base if portal else _probed_wp_api_base(key)
+    _wp_api_cache[key] = base
+    return base
 
 
 # Predefined Topic Presets
@@ -366,7 +398,10 @@ def resolve_topic_portals(
             exclude_set.add(ex.strip().lower())
 
         for p_name in cfg.portals.presets:
-            preset_domains = CATALOG_PRESETS.get(p_name.strip().lower(), [])
+            preset_key = p_name.strip().lower()
+            if preset_key not in CATALOG_PRESETS:
+                raise ValueError(f"Unknown portal preset '{p_name}'")
+            preset_domains = CATALOG_PRESETS[preset_key]
             for dom in preset_domains:
                 if dom not in exclude_set and dom not in resolved_map:
                     resolved_map[dom] = cat.resolve_domain(dom)

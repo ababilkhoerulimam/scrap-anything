@@ -14,7 +14,7 @@ from channels.portal_news import (
 )
 from processors import session_store
 from processors.cleaner import clean_news_text, normalize_article
-from processors.content_policy import REJECT, shape_decision
+from processors.content_policy import MIN_BODY_CHARS, REJECT, shape_decision
 from processors.date_meta import published_date_from_html
 from processors.domain_policy import DomainCircuitBreaker, default_circuit_breaker
 from processors.http_client import default_http_client
@@ -164,7 +164,19 @@ def _success(
     label, quality, _ = shape_decision(content, url, paragraph_ratio=paragraph_ratio)
     if quality == REJECT:
         return FetchResult(None, backend, REASON_REJECTED, quality=REJECT, label=label)
+    if len(content) < MIN_BODY_CHARS:
+        return FetchResult(None, backend, REASON_TOO_SHORT, quality=REJECT, label=label)
     return FetchResult(content, backend, None, title, published_date, len(content), quality, label)
+
+
+def _result_paragraph_ratio(res: dict) -> Optional[float]:
+    ratio = res.get("paragraph_ratio")
+    if ratio is not None:
+        return ratio
+    html = res.get("html")
+    if html:
+        return paragraph_text_ratio(html)
+    return None
 
 
 async def _escalate(
@@ -194,6 +206,7 @@ async def _escalate(
                     res.get("title") or "",
                     res.get("published_date") or "",
                     url,
+                    paragraph_ratio=_result_paragraph_ratio(res),
                 )
                 if result.content is not None:
                     return result
@@ -210,6 +223,7 @@ async def _escalate(
                     res.get("title") or "",
                     res.get("published_date") or "",
                     url,
+                    paragraph_ratio=_result_paragraph_ratio(res),
                 )
                 if result.content is not None:
                     return result
@@ -373,6 +387,7 @@ async def fetch_article(
                 res.get("title") or "",
                 res.get("published_date") or "",
                 url,
+                paragraph_ratio=_result_paragraph_ratio(res),
             )
             if result.content is not None:
                 return _keep(result)

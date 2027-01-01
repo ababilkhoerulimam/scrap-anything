@@ -143,10 +143,10 @@ class FetchDateTests(unittest.TestCase):
             published_date_from_html(
                 '<meta property="article:published_time" content="2026-12-01T08:00:00+07:00">'
             ),
-            "2026-12-01T08:00:00+07:00",
+            "2026-12-01T01:00:00Z",
         )
         ld = '<script type="application/ld+json">{"datePublished": "2026-01-02T08:00:00Z"}</script>'
-        self.assertEqual(published_date_from_html(ld), "2026-01-02T15:00:00+07:00")
+        self.assertEqual(published_date_from_html(ld), "2026-01-02T08:00:00Z")
         paywalled = (
             '<script type="application/ld+json">'
             '{"datePublished": "2026-01-02T08:00:00Z", "isAccessibleForFree": "false"}'
@@ -172,7 +172,7 @@ class FetchDateTests(unittest.TestCase):
             min_content_length=120,
         ))
         self.assertIsNone(res.reason)
-        self.assertEqual(res.published_date, "2026-12-01T08:00:00+07:00")
+        self.assertEqual(res.published_date, "2026-12-01T01:00:00Z")
 
     def test_harvest_worker_uses_fetched_date_and_classifies_window(self):
         from scripts import topic_harvester

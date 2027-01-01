@@ -5,12 +5,13 @@ and streams newly found URLs directly into SQLite crawl_frontier.db.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import logging
 import re
 import sys
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -19,6 +20,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from processors.crawl_frontier import CrawlFrontier, DEFAULT_FRONTIER_DB
 from processors.cli_support import configure_proxy
+from processors.http_client import default_http_client
 from backends.curl_impersonate import CurlImpersonateBackend
 from scripts.sitemap_backfill import (
     DEFAULT_FOOTBALL_KEYWORDS,
@@ -62,11 +64,17 @@ def _record_stage_failure(stage: str, target: str, exc: Exception) -> str:
     return f"{stage}:{type(exc).__name__}"
 
 
+DEFAULT_START_DATE = "2025-10-19"
+DEFAULT_END_DATE = "2026-10-19"
+
+
 def run_catalog_discovery(
     catalog_file: str = "config/portals_catalog.json",
     fingerprints_file: str = "config/portal_fingerprints.json",
     frontier_db: str = DEFAULT_FRONTIER_DB,
     max_urls_per_portal: int = 5000,
+    start_date: str = DEFAULT_START_DATE,
+    end_date: str = DEFAULT_END_DATE,
 ) -> Dict[str, Any]:
     frontier = CrawlFrontier(frontier_db)
 
@@ -152,8 +160,8 @@ def run_catalog_discovery(
                 wp_items = fetch_wordpress_rest_articles(
                     portal=p_name,
                     base_api_url=wp_endpoint,
-                    start_date="2025-10-19",
-                    end_date="2026-10-19",
+                    start_date=start_date,
+                    end_date=end_date,
                     max_articles=max_urls_per_portal,
                 )
                 discovered_articles.extend(wp_items)
@@ -240,8 +248,27 @@ def run_catalog_discovery(
     }
 
 
+def main(argv: Optional[List[str]] = None) -> Dict[str, Any]:
+    parser = argparse.ArgumentParser(description="Catalog-wide football sitemap and API discovery runner.")
+    parser.add_argument("--catalog", default="config/portals_catalog.json")
+    parser.add_argument("--fingerprints", default="config/portal_fingerprints.json")
+    parser.add_argument("--frontier-db", default=DEFAULT_FRONTIER_DB)
+    parser.add_argument("--max-urls-per-portal", type=int, default=5000)
+    parser.add_argument("--start-date", default=DEFAULT_START_DATE)
+    parser.add_argument("--end-date", default=DEFAULT_END_DATE)
+    args = parser.parse_args(argv)
+    return run_catalog_discovery(
+        catalog_file=args.catalog,
+        fingerprints_file=args.fingerprints,
+        frontier_db=args.frontier_db,
+        max_urls_per_portal=args.max_urls_per_portal,
+        start_date=args.start_date,
+        end_date=args.end_date,
+    )
+
+
 if __name__ == "__main__":
-    res = run_catalog_discovery()
+    res = main()
     print("\n=== Discovery Summary across Catalog Portals ===")
     print(f"Total Discovered: {res['total_discovered']:,}")
     print(f"Total New Queued: {res['total_new_queued']:,}")

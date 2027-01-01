@@ -52,12 +52,55 @@ class TestSportsChannels(unittest.TestCase):
 
     def test_ordered_backends(self):
         ch = PortalNewsChannel()
-        self.assertEqual(ch.backends, ["rss_parser", "curl_impersonate", "jina_reader", "direct_http", "headless_browser"])
+        self.assertEqual(ch.backends, ["curl_impersonate", "jina_reader", "direct_http", "headless_browser"])
 
         # Test override
         cfg = {"portal_news_backend": "jina_reader"}
         ordered = ch.ordered_backends(cfg)
         self.assertEqual(ordered[0], "jina_reader")
+
+    def test_rss_parser_is_not_an_extract_backend(self):
+        ch = PortalNewsChannel()
+        self.assertNotIn("rss_parser", ch.backends)
+
+    def test_search_still_uses_rss_parser(self):
+        ch = PortalNewsChannel()
+        feed_items = [{"title": "Timnas menang", "summary": "laga seru", "url": "https://a.example.com/1"}]
+        with unittest.mock.patch.object(ch.rss, "parse_feed_url", return_value=feed_items):
+            results = ch.search("timnas", sport="football", limit=1)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["sport"], "football")
+
+    def test_rss_cache_does_not_leak_caller_mutation(self):
+        import io
+        from backends.rss_parser import RssParserBackend
+
+        xml = (
+            b"<rss><channel><item><title>Timnas menang</title>"
+            b"<link>https://a.example.com/1</link><description>laga seru</description>"
+            b"</item></channel></rss>"
+        )
+
+        class Response(io.BytesIO):
+            status = 200
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        backend = RssParserBackend()
+        with unittest.mock.patch(
+            "backends.rss_parser.urllib.request.urlopen",
+            side_effect=lambda *a, **k: Response(xml),
+        ):
+            first = backend.parse_feed_url("https://feed.example.com/rss")
+            first[0]["sport"] = "football"
+            second = backend.parse_feed_url("https://feed.example.com/rss")
+
+        self.assertNotIn("sport", second[0])
+        self.assertIsNot(first[0], second[0])
 
     def test_curl_impersonate_backend(self):
         from backends.curl_impersonate import CurlImpersonateBackend
@@ -684,6 +727,7 @@ class TestSportsChannels(unittest.TestCase):
         self.assertEqual(res.get("pages_harvested"), 2)
         self.assertIn("Halaman pertama memberitakan", res.get("content", ""))
         self.assertIn("Halaman kedua menyajikan", res.get("content", ""))
+        self.assertGreater(res.get("paragraph_ratio", 0.0), 0.7)
 
     def test_twitter_validate_session(self):
         from unittest.mock import patch

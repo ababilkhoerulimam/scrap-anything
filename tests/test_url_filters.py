@@ -32,6 +32,26 @@ class ClassifyUrlTests(unittest.TestCase):
         ):
             self.assertEqual(classify_url(url), LISTING, url)
 
+    def test_listing_query_parameters_are_listing(self):
+        for url in (
+            "https://x.example.com/politik?page=2",
+            "https://x.example.com/berita?paged=3",
+            "https://x.example.com/daftar?search=amran",
+            "https://x.example.com/?s=amran",
+            "https://x.example.com/topik-utama?q=amran",
+            "https://x.example.com/topik-utama?page=2",
+        ):
+            self.assertEqual(classify_url(url), LISTING, url)
+
+    def test_article_query_parameters_do_not_trigger_listing(self):
+        for url in (
+            "https://bola.kompas.com/read/2026/10/19/120000/timnas-menang?page=all",
+            "https://www.tribunnews.com/superskor/2026/10/19/jadwal-liga-1?page=all",
+            "https://news.detik.com/berita/d-8278833/judul?utm_source=x&fbclid=abc",
+            "https://x.example.com/2026/01/02/judul?utm_medium=social",
+        ):
+            self.assertEqual(classify_url(url), ARTICLE, url)
+
     def test_article_pages_are_article(self):
         for url in (
             "https://news.detik.com/berita/d-8278833/bambang-soesatyo-apresiasi-terobosan-mentan-amran-tahun-2025",

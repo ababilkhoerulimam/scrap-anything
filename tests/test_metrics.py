@@ -29,6 +29,27 @@ class TestParseCount(unittest.TestCase):
     def test_english_abbreviation(self):
         self.assertEqual(parse_count('1.2K'), 1200)
 
+    def test_mixed_separators_and_negative_sign(self):
+        table = {
+            '1.234': 1234,
+            '1,2 rb': 1200,
+            '1.2K': 1200,
+            '1.234,5': 1234,
+            '1,234.5': 1234,
+            '-5': -5,
+            '-1,2 rb': -1200,
+            '': 0,
+            None: 0,
+            True: 1,
+            False: 0,
+        }
+        for value, expected in table.items():
+            self.assertEqual(parse_count(value), expected, repr(value))
+
+    def test_decimal_with_suffix_uses_last_separator(self):
+        self.assertEqual(parse_count('1,234.5 rb'), 1234500)
+        self.assertEqual(parse_count('1.234,5 jt'), 1234500000)
+
 
 if __name__ == "__main__":
     unittest.main()

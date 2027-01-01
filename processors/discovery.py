@@ -363,11 +363,12 @@ def discover_archive_pages(
         start = date(spec.earliest_year, 1, 1)
     cap = spec.max_pages if max_pages is None else max(1, min(int(max_pages), spec.max_pages))
     collected: List[Dict[str, str]] = []
-    seen = set()
+    collected_urls = set()
     day = start
     while day <= end:
         if max_urls > 0 and len(collected) >= max_urls:
             return collected
+        seen_today = set()
         for page in range(1, cap + 1):
             page_url = spec.page_url(day, page)
             html = _fetch_index_html(page_url, spec.form_data(day, page))
@@ -388,14 +389,15 @@ def discover_archive_pages(
                     continue
                 if not keyword_re.search(f"{title} {path}"):
                     continue
-                if url not in seen:
+                if url not in seen_today:
+                    seen_today.add(url)
                     new_links.append((url, title))
             if not new_links:
                 break
             for url, title in new_links:
-                if url in seen:
+                if url in collected_urls:
                     continue
-                seen.add(url)
+                collected_urls.add(url)
                 published = article_date(url, spec) or day
                 collected.append({
                     "url": normalize_portal_url(url),

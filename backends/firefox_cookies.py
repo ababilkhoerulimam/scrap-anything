@@ -103,8 +103,17 @@ def _read_cookie_rows(
         shutil.copy2(cookie_db, tmp_path)
         conn = sqlite3.connect(str(tmp_path), timeout=10.0)
         try:
-            conditions = " OR ".join("host LIKE ?" for _ in domains)
-            params: list = [f"%{domain}" for domain in domains]
+            clauses = []
+            params: list = []
+            for domain in domains:
+                clean = str(domain).strip().lower().lstrip(".")
+                if not clean:
+                    continue
+                clauses.append("(LOWER(host) = ? OR LOWER(host) LIKE ?)")
+                params.extend([clean, f"%.{clean}"])
+            if not clauses:
+                return {}
+            conditions = " OR ".join(clauses)
             if names:
                 placeholders = ",".join("?" for _ in names)
                 conditions = f"({conditions}) AND name IN ({placeholders})"

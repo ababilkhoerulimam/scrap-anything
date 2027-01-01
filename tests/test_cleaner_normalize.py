@@ -156,5 +156,33 @@ class PatternTableTests(unittest.TestCase):
         self.assertIn("bare_city", [name for name, _ in DATELINE_PATTERNS])
 
 
+class PublishedDateTests(unittest.TestCase):
+    def test_wib_meta_date_is_converted_to_utc_z(self):
+        from processors.date_meta import published_date_from_html
+
+        html = '<meta property="article:published_time" content="2026-12-01T08:00:00+07:00">'
+        self.assertEqual(published_date_from_html(html), "2026-12-01T01:00:00Z")
+
+    def test_naive_meta_date_is_read_as_wib(self):
+        from processors.date_meta import published_date_from_html
+
+        html = '<meta property="article:published_time" content="2026-12-01 08:00:00">'
+        self.assertEqual(published_date_from_html(html), "2026-12-01T01:00:00Z")
+
+    def test_utc_jsonld_date_stays_utc_z(self):
+        from processors.date_meta import published_date_from_html
+
+        html = '<script type="application/ld+json">{"datePublished": "2026-01-02T08:00:00Z"}</script>'
+        self.assertEqual(published_date_from_html(html), "2026-01-02T08:00:00Z")
+
+    def test_unparseable_dates_do_not_crash(self):
+        from processors.date_meta import parse_published_date, published_date_from_html
+
+        self.assertIsNone(parse_published_date("2026-13-45"))
+        self.assertIsNone(parse_published_date("0001-01-01T00:00:00+07:00"))
+        html = '<meta property="article:published_time" content="not-a-date">'
+        self.assertEqual(published_date_from_html(html), "")
+
+
 if __name__ == "__main__":
     unittest.main()
