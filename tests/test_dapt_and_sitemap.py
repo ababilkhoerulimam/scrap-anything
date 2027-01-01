@@ -248,6 +248,36 @@ class TestDAPTCorpusBuilder(unittest.TestCase):
             summary = format_corpus_summary(stats)
             self.assertIn("NusaBERT DAPT Sports Corpus Preparation Report", summary)
 
+    def test_generate_topic_dapt_corpus_strips_boilerplate(self):
+        from scripts import topic_harvester as th
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base = Path(tmp_dir)
+            in_file = base / "topic.jsonl"
+            out_file = base / "corpus.txt"
+            body = " ".join(["Persija Jakarta menggelar latihan intensif jelang laga derby."] * 4)
+            noisy = f"{body}\nBaca Juga: Persib Siap Tempur Hadapi Rival Abadi\nADVERTISEMENT\n{body}"
+            in_file.write_text(
+                json.dumps({"content": noisy, "url": "https://example.com/1"}) + "\n",
+                encoding="utf-8",
+            )
+
+            class FakeConfig:
+                def get_output_path(self):
+                    return in_file
+
+                def get_dapt_output_path(self):
+                    return out_file
+
+            with patch.object(th, "load_topic_config", return_value=FakeConfig()):
+                res = th.generate_topic_dapt_corpus("demo", min_words=10)
+
+            self.assertEqual(res["status"], "success")
+            corpus = out_file.read_text(encoding="utf-8")
+            self.assertNotIn("Baca Juga", corpus)
+            self.assertNotIn("ADVERTISEMENT", corpus)
+            self.assertIn("Persija Jakarta", corpus)
+
 
 class TestDoctorTrafilatura(unittest.TestCase):
     """Verifies doctor diagnostic package check includes trafilatura."""

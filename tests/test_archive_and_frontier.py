@@ -6,6 +6,7 @@ and Adaptive HTTP 429 Backoff & User-Agent Rotation.
 import asyncio
 import io
 import tempfile
+import threading
 import unittest
 import urllib.error
 from pathlib import Path
@@ -127,6 +128,51 @@ class TestCrawlFrontier(unittest.TestCase):
         # Zero intersection between core allocations
         self.assertEqual(len(core0_urls.intersection(core1_urls)), 0)
         self.assertIn("https://sport.detik.com/core/3", core1_urls)
+
+    def test_concurrent_claim_is_disjoint_and_lossless(self):
+        """Two concurrent claimers never receive the same URL and no row is dropped."""
+        total = 200
+        candidates = [
+            {"url": f"https://sport.detik.com/race/{i}", "title": str(i)}
+            for i in range(total)
+        ]
+        self.frontier.add_candidates(candidates, portal="detik")
+
+        barrier = threading.Barrier(2)
+        results = {}
+        errors = []
+
+        def claim_loop(worker):
+            other = CrawlFrontier(str(self.db_path))
+            seen = []
+            try:
+                barrier.wait(timeout=10)
+                while True:
+                    batch = other.claim_pending_batch(limit=10)
+                    if not batch:
+                        break
+                    seen.extend(item["url"] for item in batch)
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                other.close()
+            results[worker] = seen
+
+        threads = [threading.Thread(target=claim_loop, args=(i,)) for i in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=30)
+
+        self.assertEqual(errors, [])
+        first, second = results[0], results[1]
+        self.assertEqual(len(first), len(set(first)))
+        self.assertEqual(len(second), len(set(second)))
+        self.assertEqual(set(first).intersection(second), set())
+        self.assertEqual(
+            set(first).union(second),
+            {candidate["url"] for candidate in candidates},
+        )
 
     def test_batch_commit_buffering_and_flush(self):
         """Verifies in-memory buffer delays write until batch limit or explicit flush."""

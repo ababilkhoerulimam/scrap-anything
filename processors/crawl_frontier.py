@@ -185,6 +185,7 @@ class CrawlFrontier:
         params.append(limit)
 
         with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             cur = conn.execute(query, params)
             rows = [dict(r) for r in cur.fetchall()]
             if rows:
@@ -198,6 +199,7 @@ class CrawlFrontier:
                         SET status = 'in_progress'
                         WHERE url IN ({placeholders});
                     """, chunk)
+            conn.commit()
             return rows
 
     def mark_in_progress(self, urls: List[str]) -> None:

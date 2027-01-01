@@ -3,11 +3,12 @@
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse
 
 from processors.crawl_frontier import is_terminal
+from processors.cleaner import normalize_timestamp
 
 logger = logging.getLogger("record_writer")
 
@@ -44,11 +45,27 @@ def normalize_portal(portal: str, url: str = "") -> str:
     return host
 
 
+WIB = timezone(timedelta(hours=7))
+
+
+def _wib_day(value: str) -> str:
+    """Returns the WIB calendar day for a timestamp; window bounds are WIB dates."""
+    normalized = normalize_timestamp(value) or value
+    text = str(normalized).strip()
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text[:10]
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(WIB).date().isoformat()
+
+
 def _date_status(publish_date: Optional[str], window_start: str, window_end: str) -> str:
     if not publish_date or not str(publish_date).strip():
         return DATE_STATUS_MISSING
     if window_start or window_end:
-        day = str(publish_date).strip()[:10]
+        day = _wib_day(str(publish_date).strip())
         if (window_start and day < window_start) or (window_end and day > window_end):
             return DATE_STATUS_OUTSIDE
     return DATE_STATUS_OK
@@ -192,6 +209,7 @@ class JsonlSink:
         url = record["url"]
         async with self._file_lock:
             self._handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+            self._handle.flush()
             self.count += 1
             written = self.count
         async with self._db_lock:

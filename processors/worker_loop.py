@@ -14,6 +14,12 @@ logger = logging.getLogger("worker_loop")
 
 ProcessItem = Callable[[Dict[str, Any], JsonlSink], Awaitable[None]]
 
+WORKER_ERROR_MAX_CHARS = 300
+# Consecutive per-item exceptions beyond this look systemic (broken session,
+# disk full) and abort the worker so the parent resets in_progress rows instead
+# of burning every URL's retry budget.
+WORKER_ERROR_LIMIT = 5
+
 
 async def run_async_worker(
     worker_id: int,
@@ -44,12 +50,34 @@ async def run_async_worker(
     with open(part_path, "a", encoding="utf-8") as out_f:
         sink = JsonlSink(out_f, frontier, label=label, output_name=part_path.name)
         domain_semaphores: Dict[tuple, asyncio.Semaphore] = {}
+        consecutive_errors = 0
+
+        async def invoke(item: Dict[str, Any]) -> None:
+            nonlocal consecutive_errors
+            try:
+                await process_item(item, sink)
+                consecutive_errors = 0
+            except Exception as exc:
+                consecutive_errors += 1
+                url = item.get("url", "")
+                reason = f"Worker error: {exc}"[:WORKER_ERROR_MAX_CHARS]
+                logger.exception("worker_error label=%s url=%s error=%s", label, url, exc)
+                try:
+                    await sink.fail(url, reason)
+                except Exception:
+                    logger.exception("worker_error_record_failed label=%s url=%s", label, url)
+                if consecutive_errors >= WORKER_ERROR_LIMIT:
+                    logger.error(
+                        "worker_abort label=%s consecutive_errors=%s error=%s",
+                        label, consecutive_errors, exc,
+                    )
+                    raise
 
         async def dispatch(item: Dict[str, Any]) -> None:
             domain = urlparse(item.get("url", "")).netloc.replace("www.", "").lower()
             policy = breaker.effective_policy(domain)
             if policy.concurrency <= 0 and policy.delay <= 0:
-                await process_item(item, sink)
+                await invoke(item)
                 return
             semaphore = None
             if policy.concurrency > 0:
@@ -62,10 +90,10 @@ async def run_async_worker(
                 async with semaphore:
                     if policy.delay > 0:
                         await asyncio.sleep(policy.delay)
-                    await process_item(item, sink)
+                    await invoke(item)
             else:
                 await asyncio.sleep(policy.delay)
-                await process_item(item, sink)
+                await invoke(item)
 
         async def consume(queue: asyncio.Queue) -> None:
             while True:
@@ -73,17 +101,23 @@ async def run_async_worker(
                     item = queue.get_nowait()
                 except asyncio.QueueEmpty:
                     return
-                await dispatch(item)
-                queue.task_done()
+                try:
+                    await dispatch(item)
+                finally:
+                    queue.task_done()
 
         while sink.count < limit_per_worker:
             if startup_stagger and worker_id > 0:
                 await asyncio.sleep(startup_stagger * worker_id)
 
+            remaining = limit_per_worker - sink.count
+            if remaining <= 0:
+                break
+            claim_limit = min(concurrency * 4, remaining)
             if claim is not None:
-                batch = claim(concurrency * 4)
+                batch = claim(claim_limit)
             else:
-                batch = frontier.claim_pending_batch(limit=concurrency * 4, portal=portal_filter)
+                batch = frontier.claim_pending_batch(limit=claim_limit, portal=portal_filter)
             if not batch:
                 break
             if interleave and not portal_filter:

@@ -25,6 +25,7 @@ if str(REPO_ROOT) not in sys.path:
 from backends.curl_impersonate import CurlImpersonateBackend
 from channels.portal_news import PortalNewsChannel, normalize_portal_url
 from processors.cleaner import clean_news_text
+from processors.dapt import sanitize_dapt_text
 from processors.content_policy import MIN_BODY_CHARS, warn_deprecated_quality_threshold
 from processors.crawl_frontier import CrawlFrontier
 from processors.cli_support import configure_proxy
@@ -288,7 +289,7 @@ async def _async_crawl_worker_loop(
             channel,
             norm_url,
             min_content_length=MIN_BODY_CHARS,
-            fallback_min_content_length=1,
+            fallback_min_content_length=MIN_BODY_CHARS,
             wp_api_base=wp_api_base_for(urlparse(norm_url).netloc.replace("www.", "")),
             budget=budget,
             breaker=breaker,
@@ -358,6 +359,12 @@ def _worker_process_entrypoint(
     )
 
 
+def _split_limit(limit: int, cores: int) -> List[int]:
+    """Distributes a harvest limit across cores, remainder to the leading cores."""
+    base, extra = divmod(max(0, limit), cores)
+    return [base + (1 if i < extra else 0) for i in range(cores)]
+
+
 def harvest_topic(
     topic_name: str,
     days: int = 365,
@@ -413,7 +420,7 @@ def harvest_topic(
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     actual_cores = max(1, cores)
-    limit_per_core = max(1, limit // actual_cores)
+    limits_per_core = _split_limit(limit, actual_cores)
     logger.info(
         f"[*] Starting 2-Core Async Harvester: {actual_cores} CPU cores x {concurrency} async sockets "
         f"({actual_cores * concurrency} total concurrency) -> '{out_path}'"
@@ -442,13 +449,20 @@ def harvest_topic(
             part_files.append(p_file)
             p = Process(
                 target=_worker_process_entrypoint,
-                args=(i, topic_id, str(p_file), db_path, concurrency, limit_per_core, window_start, window_end),
+                args=(i, topic_id, str(p_file), db_path, concurrency, limits_per_core[i], window_start, window_end),
             )
             processes.append(p)
             p.start()
 
         for p in processes:
             p.join()
+
+        failed_workers = [(i, p.exitcode) for i, p in enumerate(processes) if p.exitcode]
+        for worker_index, exitcode in failed_workers:
+            logger.error("worker_exit_nonzero worker=%s exitcode=%s", worker_index, exitcode)
+        if failed_workers:
+            reset_count = frontier.reset_in_progress()
+            logger.warning("reset_in_progress_after_worker_failure count=%s", reset_count)
 
         # Merge partition files into the primary output file, deduplicated
         merge_stats = merge_jsonl_files([out_path] + part_files, out_path)
@@ -515,7 +529,7 @@ def generate_topic_dapt_corpus(
                 continue
             try:
                 doc = json.loads(line)
-                content = clean_news_text(doc.get("content", ""))
+                content = sanitize_dapt_text(clean_news_text(doc.get("content", "")))
                 words = content.split()
                 if len(words) < min_words:
                     continue
