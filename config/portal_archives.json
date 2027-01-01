@@ -105,10 +105,12 @@
     "note": "sitemap archive crawl (fingerprint sitemap_only)"
   },
   "viva.co.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://www.viva.co.id/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: dated index tidak ditemukan; sitemap tersedia (arsip sekunder)"
   },
   "balipost.com": {
     "discovery_mode": "wordpress",
@@ -171,16 +173,20 @@
     "note": "sitemap archive crawl (fingerprint sitemap_only)"
   },
   "mediaindonesia.com": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://mediaindonesia.com/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: dated index tidak ditemukan; sitemap tersedia (arsip sekunder)"
   },
   "metrotvnews.com": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://www.metrotvnews.com/sitemap/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: dated index tidak ditemukan; sitemap tersedia (arsip sekunder)"
   },
   "poskota.co.id": {
     "discovery_mode": "sitemap",
@@ -198,10 +204,12 @@
     "wp_api_base": "https://fajar.co.id/wp-json/"
   },
   "rri.co.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://rri.co.id/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: dated index tidak ditemukan; sitemap tersedia (arsip sekunder)"
   },
   "idntimes.com": {
     "discovery_mode": "sitemap",
@@ -220,10 +228,12 @@
     "note": "sitemap archive crawl (fingerprint sitemap_only)"
   },
   "merahputih.com": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://www.merahputih.com/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: dated index tidak ditemukan; sitemap tersedia (arsip sekunder)"
   },
   "surabayapagi.com": {
     "discovery_mode": "google_news",
@@ -232,10 +242,12 @@
     "note": "tanpa sitemap/index terdeteksi; fallback Google News RSS sharded"
   },
   "kontan.co.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://www.kontan.co.id/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "bantennews.co.id": {
     "discovery_mode": "wordpress",
@@ -261,16 +273,17 @@
     "note": "sitemap archive crawl (fingerprint monthly_sitemap)"
   },
   "indopolitika.com": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
-    "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "discovery_mode": "manual",
+    "enabled": false,
+    "note": "probe: robots.txt 403 (WAF/blokir); pakai API resmi/RSS bila tersedia"
   },
   "tirto.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://tirto.id/sitemap/s/sitemap_basic.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: dated index tidak ditemukan; sitemap tersedia (arsip sekunder)"
   },
   "thejakartapost.com": {
     "discovery_mode": "sitemap",
@@ -281,52 +294,68 @@
     "note": "sitemap archive crawl (fingerprint sitemap_only)"
   },
   "katadata.co.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://www.katadata.co.id/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "cnbcindonesia.com": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://www.cnbcindonesia.com/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "idxchannel.com": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://www.idxchannel.com/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "investor.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://investor.id/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "wartaekonomi.co.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://wartaekonomi.co.id/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "idnfinancials.com": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://www.idnfinancials.com/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "swa.co.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://swa.co.id/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "ddtc.co.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://ddtc.co.id/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "rm.id": {
     "discovery_mode": "sitemap",
@@ -343,16 +372,20 @@
     "note": "tanpa sitemap/index terdeteksi; fallback Google News RSS sharded"
   },
   "hukumonline.com": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://www.hukumonline.com/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "mojok.co": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://mojok.co/sitemap_index.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "goodnewsfromindonesia.id": {
     "discovery_mode": "sitemap",
@@ -363,16 +396,20 @@
     "note": "sitemap archive crawl (fingerprint sitemap_only)"
   },
   "theconversation.com": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://theconversation.com/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "projectmultatuli.org": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://projectmultatuli.org/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "jakartaglobe.id": {
     "discovery_mode": "sitemap",
@@ -383,28 +420,34 @@
     "note": "sitemap archive crawl (fingerprint sitemap_only)"
   },
   "cna.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://www.cna.id/api/v1/sitemap-news-feed?_format=xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "dailysocial.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://dailysocial.id/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "hipwee.com": {
     "discovery_mode": "google_news",
     "rate_limit_rps": 0.5,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: tanpa sitemap/index; fallback Google News RSS"
   },
   "mongabay.co.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://mongabay.co.id/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "niaga.asia": {
     "discovery_mode": "wordpress",
@@ -414,22 +457,26 @@
     "wp_api_base": "https://www.niaga.asia/wp-json/"
   },
   "pantau.com": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://www.pantau.com/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "selaras.co.id": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://selaras.co.id/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   },
   "independen.id": {
     "discovery_mode": "google_news",
     "rate_limit_rps": 0.5,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: tanpa sitemap/index; fallback Google News RSS"
   },
   "bola.com": {
     "discovery_mode": "sitemap",
@@ -493,7 +540,7 @@
     "discovery_mode": "google_news",
     "rate_limit_rps": 0.5,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: tanpa sitemap/index; fallback Google News RSS"
   },
   "kompas.tv": {
     "discovery_mode": "sitemap",
@@ -515,7 +562,7 @@
     "discovery_mode": "google_news",
     "rate_limit_rps": 0.5,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: tanpa sitemap/index; fallback Google News RSS"
   },
   "ligaindonesiabaru.com": {
     "discovery_mode": "google_news",
@@ -527,7 +574,7 @@
     "discovery_mode": "google_news",
     "rate_limit_rps": 0.5,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: tanpa sitemap/index; fallback Google News RSS"
   },
   "radarbanyuwangi.jawapos.com": {
     "discovery_mode": "sitemap",
@@ -813,9 +860,11 @@
     "note": "sitemap archive crawl (fingerprint sitemap_only)"
   },
   "radarkediri.jawapos.com": {
-    "discovery_mode": "google_news",
-    "rate_limit_rps": 0.5,
+    "discovery_mode": "sitemap",
+    "sitemap_url": "https://radarkediri.jawapos.com/sitemap.xml",
+    "max_pages": 150,
+    "rate_limit_rps": 1.0,
     "enabled": true,
-    "note": "belum ada adapter khusus; fallback Google News RSS sharded (menunggu hasil probe)"
+    "note": "probe: sitemap tersedia (arsip sekunder)"
   }
 }

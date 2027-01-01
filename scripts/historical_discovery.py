@@ -354,7 +354,10 @@ def discover_portal(domain, spec, seeds, args, cdx_lock):
         if args.query:
             for start, end in windows(args.start_date, args.end_date, args.search_period):
                 counts["search_windows_requested"] += 1
-                for item in search_google_news((domain,), args.query, str(start), str(end)):
+                for item in search_google_news(
+                    (domain,), args.query, str(start), str(end),
+                    cache_dir=getattr(args, "rss_cache_dir", None),
+                ):
                     add(item["url"], (item["provenance"],), date_hint(item["url"], domain))
         if args.wayback_limit:
             need_capture = (row for row in candidates.values() if "wayback_timestamp" not in row)

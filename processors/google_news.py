@@ -9,12 +9,14 @@ the article id back. Resolution failures skip the item instead of aborting.
 from __future__ import annotations
 
 from calendar import monthrange
+import hashlib
 import json
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 from urllib.parse import quote, urlsplit
 import xml.etree.ElementTree as ET
@@ -169,6 +171,27 @@ def _host_allowed(url: str, domains: Sequence[str]) -> bool:
     return bool(host) and any(host == dom or host.endswith("." + dom) for dom in domains)
 
 
+def _read_cached_rss(cache_dir: Optional[Path], url: str) -> Optional[bytes]:
+    if cache_dir is None:
+        return None
+    path = Path(cache_dir) / (hashlib.sha256(url.encode()).hexdigest() + ".xml")
+    try:
+        return path.read_bytes() if path.exists() else None
+    except OSError:
+        return None
+
+
+def _write_cached_rss(cache_dir: Optional[Path], url: str, body: bytes) -> None:
+    if cache_dir is None or not body:
+        return
+    path = Path(cache_dir) / (hashlib.sha256(url.encode()).hexdigest() + ".xml")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+    except OSError as exc:
+        logger.debug("google news cache write failed url=%s: %s", url, exc)
+
+
 def search_google_news(
     domains: Sequence[str],
     queries: Sequence[str],
@@ -177,6 +200,7 @@ def search_google_news(
     max_results_per_query: int = 100,
     timeout: float = 12.0,
     resolve_workers: int = 6,
+    cache_dir: Optional[Path] = None,
 ) -> List[Dict[str, str]]:
     """Searches Google News RSS per domain and term, returning resolved candidates."""
     allowed = tuple(d.lower().strip().removeprefix("www.") for d in domains if d and d.strip())
@@ -190,11 +214,17 @@ def search_google_news(
             if not cleaned:
                 continue
             query = build_rss_query(cleaned, domain, start_date, end_date)
-            try:
-                status, body, _ = default_http_client.fetch(rss_url(query), timeout=timeout, use_jitter=False)
-            except Exception as exc:
-                logger.debug("google news rss failed query=%s: %s", query, exc)
-                continue
+            url = rss_url(query)
+            body = _read_cached_rss(cache_dir, url)
+            status = 200 if body else None
+            if not body:
+                try:
+                    status, body, _ = default_http_client.fetch(url, timeout=timeout, use_jitter=False)
+                except Exception as exc:
+                    logger.debug("google news rss failed query=%s: %s", query, exc)
+                    continue
+                if status == 200 and body:
+                    _write_cached_rss(cache_dir, url, body)
             if status != 200 or not body:
                 continue
             for item in parse_rss(body)[:max_results_per_query]:

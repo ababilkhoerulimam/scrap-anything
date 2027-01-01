@@ -1,6 +1,8 @@
 """Google News RSS query builder, parser, link resolver, and search filter."""
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from processors import google_news
@@ -89,3 +91,39 @@ class GoogleNewsTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertEqual(results[0]["url"], "https://news.detik.com/berita/d-1/prabowo")
         self.assertEqual(results[0]["provenance"], "site:detik.com Prabowo after:2024-10-20 before:2024-10-21")
+
+    def test_search_reuses_rss_cache_across_runs(self):
+        rss_calls = []
+
+        def fake_fetch(url, timeout=12.0, use_jitter=False):
+            rss_calls.append(url)
+            return 200, RSS_BODY, {}
+
+        def fake_resolve(link, timeout=12.0):
+            if "CBMiAAA" in link:
+                return "https://news.detik.com/berita/d-1/prabowo"
+            return "https://www.detik.com/tag/prabowo"
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(google_news.default_http_client, "fetch", side_effect=fake_fetch), \
+             patch.object(google_news, "resolve_link", side_effect=fake_resolve):
+            first = google_news.search_google_news(
+                ["detik.com"], ["Prabowo"], "2024-10-20", "2024-10-20", cache_dir=Path(tmp))
+            second = google_news.search_google_news(
+                ["detik.com"], ["Prabowo"], "2024-10-20", "2024-10-20", cache_dir=Path(tmp))
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 1)
+        self.assertEqual(len(rss_calls), 1)
+
+    def test_search_windows_split_by_month_and_quarter(self):
+        self.assertEqual(list(google_news.search_windows("2025-01-06", "2025-04-10", "month")), [
+            ("2025-01-06", "2025-02-05"),
+            ("2025-02-06", "2025-03-05"),
+            ("2025-03-06", "2025-04-05"),
+            ("2025-04-06", "2025-04-10"),
+        ])
+        self.assertEqual(list(google_news.search_windows("2025-01-06", "2025-07-10", "quarter")), [
+            ("2025-01-06", "2025-04-05"),
+            ("2025-04-06", "2025-07-05"),
+            ("2025-07-06", "2025-07-10"),
+        ])

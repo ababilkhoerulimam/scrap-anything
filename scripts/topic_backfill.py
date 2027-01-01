@@ -120,10 +120,10 @@ def archive_links(job, keywords, fetcher=None):
     return collected, pages_fetched
 
 
-def search_links(domains, queries, start, end, period="quarter"):
+def search_links(domains, queries, start, end, period="quarter", cache_dir=None):
     """Yields (url, provenance) from Google News RSS, sharded to avoid the 100-hit cap."""
     for window_start, window_end in search_windows(start, end, period):
-        results = search_google_news(domains, queries, window_start, window_end)
+        results = search_google_news(domains, queries, window_start, window_end, cache_dir=cache_dir)
         for item in results:
             yield item["url"], item["provenance"]
 
@@ -287,6 +287,7 @@ def run_backfill(args):
     if args.query and not wayback_only:
         for url, origin in search_links(
             domains, args.query, start, end, getattr(args, "query_period", "quarter"),
+            cache_dir=getattr(args, "rss_cache_dir", None),
         ):
             add(url, (origin,))
     failures = 0

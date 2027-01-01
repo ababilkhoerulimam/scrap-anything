@@ -162,7 +162,8 @@ crawl), `google_news` (sharded Google News RSS fallback), or `manual`
 inline before fetching articles; optional fields are `wp_api_base`,
 `sitemap_url`, `rate_limit_rps`, and `enabled`. `--query-period
 month|quarter|year|all` (default `quarter`) shards Google News searches so
-portals do not hit the ~100-result cap per query.
+portals do not hit the ~100-result cap per query; `--rss-cache-dir <dir>`
+caches raw RSS responses per query/window for cheap reruns.
 
 ### Archive coverage audit and Wayback candidates
 
@@ -184,7 +185,8 @@ of exact candidate URLs per portal with an optional independent capture window.
 `discovery_mode: wordpress` or `sitemap` are also queried automatically (use
 `--full` to enumerate every candidate instead of stopping at
 `--candidate-limit`). `--search-period month|quarter|year` controls the
-Google News RSS window size (default `year`).
+Google News RSS window size (default `year`); `--rss-cache-dir <dir>` reuses
+cached RSS responses.
 
 Output candidates carry the discovery source and any available date hint.
 Verification checks sampled article pages for a publication date and readable
