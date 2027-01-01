@@ -124,7 +124,7 @@ class ConfigCapTests(unittest.TestCase):
 
 
 class TruncatedVideoTests(unittest.TestCase):
-    def test_truncated_video_is_requeued(self):
+    def test_truncated_video_is_written_once_and_not_requeued(self):
         cfg = TopicConfig.model_validate({
             "topic": {"id": "sports", "name": "Sports"},
             "keywords": ["timnas"],
@@ -135,10 +135,14 @@ class TruncatedVideoTests(unittest.TestCase):
         })
 
         class TruncatingChannel:
+            def __init__(self):
+                self.attempts = 0
+
             def search(self, query, sport="football", limit=10, config=None):
                 return [{"video_id": "v1", "title": "t", "published_date": "2026-10-20"}]
 
             def extract(self, url, config=None):
+                self.attempts += 1
                 return {
                     "url": url,
                     "video_id": "v1",
@@ -153,16 +157,22 @@ class TruncatedVideoTests(unittest.TestCase):
                     "pages": 2,
                 }
 
+        channel = TruncatingChannel()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with patch.object(social_harvester, "YOUTUBE_DIR", root / "youtube"), \
                  patch.object(social_harvester, "FRONTIER_TEMPLATE", str(root / "{topic}_{platform}.db")), \
-                 patch.object(social_harvester, "YouTubeChannel", return_value=TruncatingChannel()), \
+                 patch.object(social_harvester, "YouTubeChannel", return_value=channel), \
                  patch.object(social_harvester, "refresh_client_version", return_value="2.0"):
                 result = social_harvester.harvest_youtube(cfg)
+                resumed = social_harvester.harvest_youtube(cfg, resume=True)
+                lines = (root / "youtube" / "sports.jsonl").read_text(encoding="utf-8").splitlines()
 
         self.assertEqual(result["truncated"], 1)
         self.assertEqual(result["coverage"][0]["status"], "truncated")
+        self.assertEqual(resumed["videos"], 0)
+        self.assertEqual(channel.attempts, 1)
+        self.assertEqual(len(lines), 1)
 
 
 if __name__ == "__main__":

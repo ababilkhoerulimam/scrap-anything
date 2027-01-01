@@ -62,9 +62,7 @@ def _youtube_queue(
     discovered: Dict[str, int] = {}
     seen: set = set()
 
-    for query in social.queries:
-        hits = channel.search(query, sport=cfg.topic.id, limit=cap)
-        discovered[query] = len(hits)
+    def enqueue(hits: List[Dict[str, Any]]) -> bool:
         for item in hits:
             video_id = item.get("video_id")
             if not video_id or video_id in seen:
@@ -78,7 +76,20 @@ def _youtube_queue(
             if frontier.add_candidates([candidate], portal="youtube"):
                 queue.append((video_id, candidate["title"], candidate["published_date"]))
             if len(queue) >= cap:
-                return queue, discovered
+                return True
+        return False
+
+    for query in social.queries:
+        hits = channel.search(query, sport=cfg.topic.id, limit=cap)
+        discovered[query] = len(hits)
+        if enqueue(hits):
+            return queue, discovered
+
+    for channel_ref in social.channels:
+        hits = channel.channel_videos(channel_ref, sport=cfg.topic.id, limit=cap)
+        discovered[channel_ref] = len(hits)
+        if enqueue(hits):
+            return queue, discovered
 
     return queue, discovered
 
@@ -154,6 +165,8 @@ def harvest_youtube(
     coverage: List[Dict[str, Any]] = []
     failed = 0
     truncated = 0
+    written = 0
+    jsonl_path = YOUTUBE_DIR / f"{cfg.topic.id}.jsonl"
     started = time.monotonic()
     deadline = started + runtime if runtime else None
     processed = 0
@@ -166,6 +179,7 @@ def harvest_youtube(
                 config={
                     "max_comments": social.max_comments_per_video,
                     "max_replies_per_comment": social.max_replies_per_comment,
+                    "yt_dlp_max_comments": social.yt_dlp_max_comments,
                     "deadline": deadline,
                     "on_progress": _progress_logger(video_id, social.progress_every),
                 },
@@ -176,13 +190,16 @@ def harvest_youtube(
 
     def _record_video(video_id: str, result: Dict[str, Any]) -> None:
         """Bookkeeping for one finished video. Runs on the main thread only."""
-        nonlocal failed, truncated
+        nonlocal failed, truncated, written
         if result.get("status") == "success":
             result["sport"] = cfg.topic.id
             # The cap belongs to the run, not to the video: without it two runs
             # with different budgets produce coverage numbers that look
             # comparable and are not.
             result["comments_cap"] = cfg.social.youtube.max_comments_per_video
+            # Flush the record before the frontier can call the video done: a
+            # crash between the two must leave a retryable row, never a lost record.
+            written += _append_jsonl(jsonl_path, [result])
             records.append(result)
             comments = result.get("comments", [])
             stop_reason = result.get("stop_reason")
@@ -197,15 +214,14 @@ def harvest_youtube(
             if result.get("truncated"):
                 truncated += 1
                 entry["status"] = "truncated"
-                frontier.mark_failed(video_id, error=f"truncated:{stop_reason}")
             elif stop_reason is None:
                 # A backend that does not say why it stopped is a gap in the
                 # measurement. Reporting it as "exhausted" is how 48 of 50
                 # videos looked finished while their reason was unknown.
                 entry["status"] = "unknown_stop_reason"
-                frontier.mark_failed(video_id, error="unknown_stop_reason")
-            else:
-                frontier.mark_completed(video_id)
+            # The record is already on disk, so the frontier must not hand the
+            # video back to --resume as a retry.
+            frontier.mark_completed(video_id)
             coverage.append(entry)
         else:
             failed += 1
@@ -260,7 +276,6 @@ def harvest_youtube(
     finally:
         executor.shutdown(wait=True)
 
-    written = _append_jsonl(YOUTUBE_DIR / f"{cfg.topic.id}.jsonl", records)
     frontier.close()
 
     comment_total = sum(len(r.get("comments", [])) for r in records)
@@ -280,12 +295,15 @@ def harvest_youtube(
 
 def harvest_twitter(
     cfg: TopicConfig,
+    resume: bool = False,
     limit: Optional[int] = None,
+    max_runtime: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Searches queries and handles, writing only tweets not already recorded.
 
-    Resume is implicit: the frontier deduplicates by tweet id, so re-running
-    after an interruption picks up only unseen tweets.
+    Without resume the frontier deduplicates by tweet id, so re-running after an
+    interruption picks up only unseen tweets. With resume, pending frontier rows
+    are fetched first, then targets continue to be searched.
     """
     social = cfg.social.twitter
     if not social.queries and not social.handles:
@@ -293,19 +311,81 @@ def harvest_twitter(
 
     channel = TwitterChannel()
     frontier = _frontier(cfg.topic.id, "twitter")
+    if resume:
+        frontier.reset_in_progress()
     per_target = limit or social.max_tweets_per_query
 
     targets: List[Tuple[str, str]] = [
         (query, "query") for query in social.queries
     ] + [(handle, "handle") for handle in social.handles]
 
-    records: List[Dict[str, Any]] = []
     coverage: List[Dict[str, Any]] = []
     seen: set = set()
     failed = 0
+    written = 0
+    jsonl_path = TWITTER_DIR / f"{cfg.topic.id}.jsonl"
+    started = time.monotonic()
+    deadline = started + max_runtime if max_runtime is not None else None
     logger.info("[twitter] budget: %s items per target, %s targets", per_target, len(targets))
 
-    for target, kind in targets:
+    def _write_and_complete(tweets: List[Dict[str, Any]]) -> int:
+        """Writes JSONL before marking rows completed, so a crash cannot lose records."""
+        nonlocal written
+        if not tweets:
+            return 0
+        written += _append_jsonl(jsonl_path, tweets)
+        for tweet in tweets:
+            frontier.mark_completed(tweet["tweet_id"])
+        frontier.flush()
+        return len(tweets)
+
+    if resume:
+        pending = frontier.get_pending_batch(limit=per_target, portal="twitter")
+        fetcher = getattr(channel, "_fetch_tweet_by_id", None)
+        if pending and fetcher is None:
+            logger.warning("[twitter] resume: channel cannot fetch pending tweets by id")
+        elif pending:
+            resumed: List[Dict[str, Any]] = []
+            for item in pending:
+                if deadline is not None and time.monotonic() >= deadline:
+                    logger.warning("[twitter] runtime budget reached during resume")
+                    break
+                tweet_id = item["url"]
+                try:
+                    tweet = fetcher(tweet_id)
+                except Exception as exc:
+                    logger.warning("[twitter] resume %s failed: %s", tweet_id, exc)
+                    tweet = None
+                if tweet is None:
+                    failed += 1
+                    frontier.mark_failed(tweet_id, error="resume fetch failed")
+                    coverage.append({
+                        "target": tweet_id,
+                        "kind": "resume",
+                        "status": "failed",
+                        "error": "resume fetch failed",
+                    })
+                    continue
+                tweet.setdefault("tweet_id", tweet_id)
+                resumed.append(tweet)
+                coverage.append({
+                    "target": tweet_id,
+                    "kind": "resume",
+                    "status": "success",
+                    "discovered": 1,
+                    "new": 1,
+                })
+            _write_and_complete(resumed)
+            frontier.flush()
+
+    for target_index, (target, kind) in enumerate(targets):
+        if deadline is not None and time.monotonic() >= deadline:
+            logger.warning(
+                "[twitter] runtime budget reached after %s targets, %s left",
+                target_index,
+                len(targets) - target_index,
+            )
+            break
         try:
             if kind == "query":
                 tweets = channel.search(target, sport=cfg.topic.id, limit=per_target)
@@ -317,7 +397,7 @@ def harvest_twitter(
             coverage.append({"target": target, "kind": kind, "status": "failed", "error": str(exc)})
             continue
 
-        added = 0
+        new_tweets: List[Dict[str, Any]] = []
         for tweet in tweets:
             tweet_id = tweet.get("tweet_id")
             if not tweet_id or tweet_id in seen:
@@ -329,9 +409,8 @@ def harvest_twitter(
                 "published_date": tweet.get("published_date", ""),
             }
             if frontier.add_candidates([candidate], portal="twitter"):
-                records.append(tweet)
-                frontier.mark_completed(tweet_id)
-                added += 1
+                new_tweets.append(tweet)
+        added = _write_and_complete(new_tweets)
         coverage.append({
             "target": target,
             "kind": kind,
@@ -341,7 +420,6 @@ def harvest_twitter(
         })
         frontier.flush()
 
-    written = _append_jsonl(TWITTER_DIR / f"{cfg.topic.id}.jsonl", records)
     frontier.close()
 
     return {
@@ -372,6 +450,8 @@ def run_social_harvest(
     if platform in ("both", "youtube"):
         results.append(harvest_youtube(cfg, resume=resume, limit=limit))
     if platform in ("both", "twitter"):
-        results.append(harvest_twitter(cfg, limit=limit))
+        results.append(
+            harvest_twitter(cfg, resume=resume, limit=limit, max_runtime=max_runtime)
+        )
 
     return {"status": "success", "platforms": results}

@@ -68,16 +68,16 @@ class TwitterGraphQLBackend:
         """
         return bool(self.get_user_id("X"))
 
-    def discover_query_ids(self) -> None:
+    def discover_query_ids(self, force: bool = False) -> None:
         """Dynamically scrapes live Twitter client JS bundles to extract active GraphQL query IDs."""
-        if self._discovered:
+        if self._discovered and not force:
             return
-        self._discovered = True
 
         html_headers = {
             "User-Agent": DEFAULT_HEADERS["User-Agent"],
             "Cookie": f"auth_token={self.auth_token}; ct0={self.ct0};"
         }
+        found = False
         try:
             req = urllib.request.Request("https://x.com/timnasindonesia", headers=html_headers)
             with urllib.request.urlopen(req, timeout=10) as resp:
@@ -93,14 +93,21 @@ class TwitterGraphQLBackend:
                     for qid, op in re.findall(r'queryId:"([a-zA-Z0-9_\-]+)",operationName:"([a-zA-Z0-9_\-]+)"', js_text):
                         if op in self.query_ids:
                             self.query_ids[op] = qid
+                            found = True
                     for op, qid in re.findall(r'operationName:"([a-zA-Z0-9_\-]+)",queryId:"([a-zA-Z0-9_\-]+)"', js_text):
                         if op in self.query_ids:
                             self.query_ids[op] = qid
+                            found = True
                 except Exception as exc:
                     logger.debug("Skipping bundle %s: %s", js_url, exc)
                     continue
         except Exception as exc:
             logger.warning("Query id discovery failed: %s", exc)
+
+        if found:
+            self._discovered = True
+        else:
+            logger.warning("Query id discovery found no active operations")
 
     @staticmethod
     def _rate_limit_wait(error: urllib.error.HTTPError) -> float:
@@ -118,6 +125,7 @@ class TwitterGraphQLBackend:
         params: Dict[str, Any],
         method: str = "GET",
         retried: bool = False,
+        rediscovered: bool = False,
     ) -> Optional[Dict[str, Any]]:
         """Calls one GraphQL operation, retrying once on 404 (rotated id) and 429."""
         # ponytail: URL encode GraphQL variables; upgrade to twikit client if query IDs get rotated by X.
@@ -138,11 +146,11 @@ class TwitterGraphQLBackend:
             with urllib.request.urlopen(req, timeout=15) as resp:
                 return json.loads(resp.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as e:
-            if e.code == 404 and not self._discovered:
-                self.discover_query_ids()
+            if e.code == 404 and not rediscovered:
+                self.discover_query_ids(force=True)
                 new_id = self.query_ids.get(operation, "")
                 if new_id and new_id != query_id:
-                    return self._execute(operation, params, method=method)
+                    return self._execute(operation, params, method=method, rediscovered=True)
                 return None
             if e.code == 429 and not retried:
                 wait = self._rate_limit_wait(e)
@@ -263,9 +271,6 @@ class TwitterGraphQLBackend:
 
     def search_tweets(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
         """Searches Twitter for keyword queries, following the bottom cursor."""
-        if query.startswith("from:"):
-            target_user = query[5:].strip()
-            return self.get_user_tweets(target_user, limit=limit)
         if query.startswith("@"):
             return self.get_user_tweets(query[1:].strip(), limit=limit)
 

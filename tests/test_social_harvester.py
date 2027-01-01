@@ -281,7 +281,7 @@ class TestYouTubeVideoConcurrency(unittest.TestCase):
     def test_video_workers_defaults_to_four(self):
         self.assertEqual(YouTubeSocialConfig().video_workers, 4)
 
-    def test_a_missing_stop_reason_is_recorded_as_a_failure(self):
+    def test_a_missing_stop_reason_is_recorded_as_unknown_and_completed(self):
         class NoReasonChannel(FakeYouTubeChannel):
             def extract(self, url, config=None):
                 result = super().extract(url, config=config)
@@ -293,7 +293,9 @@ class TestYouTubeVideoConcurrency(unittest.TestCase):
         self.assertEqual(res['videos'], 1)
         self.assertIsNone(res['coverage'][0]['stop_reason'])
         self.assertEqual(res['coverage'][0]['status'], 'unknown_stop_reason')
-        self.assertIn(('mark_failed', 'MainThread'), frontier.calls)
+        # The record is already in JSONL, so the frontier must not retry it.
+        self.assertIn(('mark_completed', 'MainThread'), frontier.calls)
+        self.assertNotIn(('mark_failed', 'MainThread'), frontier.calls)
 
 
 if __name__ == "__main__":

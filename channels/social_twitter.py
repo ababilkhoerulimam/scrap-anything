@@ -144,38 +144,47 @@ class TwitterChannel(SportsChannel):
 
         return tweets
 
-    def _fetch_cli(self, username: str, limit: int = 10) -> List[Dict[str, Any]]:
-        cli_bin = shutil.which("twitter-cli") or shutil.which("bird")
-        if not cli_bin:
-            return []
-
-        cmd = [cli_bin, "timeline", username, "--limit", str(limit), "--json"]
+    def _run_cli(self, cmd: List[str], fallback_username: str = "") -> List[Dict[str, Any]]:
         try:
             proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15)
             if proc.returncode != 0:
                 return []
             data = json.loads(proc.stdout)
-            tweets = []
-            for item in data if isinstance(data, list) else data.get("tweets", []):
-                payload = {
-                    "id_str": str(item.get("id", "")),
-                    "text": item.get("text", ""),
-                    "created_at": item.get("created_at", ""),
-                    "favorite_count": item.get("likes", 0),
-                    "retweet_count": item.get("retweets", 0),
-                    "reply_count": item.get("replies", 0),
-                    "user": {
-                        "screen_name": item.get("username", username),
-                        "name": item.get("author", username),
-                    },
-                }
-                record = normalize_tweet(payload, "twitter_cli")
-                if record is not None:
-                    tweets.append(record)
-            return tweets
         except Exception as exc:
             logger.warning("CLI tweet parse failed: %s", exc)
             return []
+        tweets = []
+        for item in data if isinstance(data, list) else data.get("tweets", []):
+            payload = {
+                "id_str": str(item.get("id", "")),
+                "text": item.get("text", ""),
+                "created_at": item.get("created_at", ""),
+                "favorite_count": item.get("likes", 0),
+                "retweet_count": item.get("retweets", 0),
+                "reply_count": item.get("replies", 0),
+                "user": {
+                    "screen_name": item.get("username", fallback_username),
+                    "name": item.get("author", fallback_username),
+                },
+            }
+            record = normalize_tweet(payload, "twitter_cli")
+            if record is not None:
+                tweets.append(record)
+        return tweets
+
+    def _fetch_cli(self, username: str, limit: int = 10) -> List[Dict[str, Any]]:
+        cli_bin = shutil.which("twitter-cli") or shutil.which("bird")
+        if not cli_bin:
+            return []
+        cmd = [cli_bin, "timeline", username, "--limit", str(limit), "--json"]
+        return self._run_cli(cmd, fallback_username=username)
+
+    def _search_cli(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
+        cli_bin = shutil.which("twitter-cli") or shutil.which("bird")
+        if not cli_bin:
+            return []
+        cmd = [cli_bin, "search", query, "--limit", str(limit), "--json"]
+        return self._run_cli(cmd)
 
     def get_user_tweets(
         self,
@@ -222,16 +231,26 @@ class TwitterChannel(SportsChannel):
             return self.get_user_tweets(query, sport=sport, limit=limit, config=config)
 
         candidates = self.ordered_backends(config)
+        from_match = re.match(r"^from:([A-Za-z0-9_]+)\s*$", query.strip())
         for backend in candidates:
+            items: List[Dict[str, Any]] = []
             if backend == "graphql_api":
                 if self.ensure_active_session():
                     items = self.graphql_client.search_tweets(query, limit=limit)
                     if not items and self.ensure_active_session(force_refresh=True):
                         items = self.graphql_client.search_tweets(query, limit=limit)
-                    if items:
-                        for it in items:
-                            it["sport"] = sport
-                        return items
+            elif backend == "syndication_api":
+                if from_match:
+                    items = self._fetch_syndication(from_match.group(1), limit=limit)
+            elif backend == "twitter_cli":
+                if from_match:
+                    items = self._fetch_cli(from_match.group(1), limit=limit)
+                else:
+                    items = self._search_cli(query, limit=limit)
+            if items:
+                for it in items:
+                    it["sport"] = sport
+                return items
 
         logger.warning("[twitter] search backend unavailable for %r", query)
         return []

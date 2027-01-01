@@ -9,6 +9,7 @@ import logging
 import re
 import subprocess
 import time
+import urllib.parse
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -17,6 +18,7 @@ from .innertube import post_innertube
 from backends.jina_reader import JinaReaderBackend
 from processors.cleaner import clean_news_text
 from processors.metrics import parse_count
+from processors.topic_config import YouTubeSocialConfig
 from processors.youtube_normalizer import build_comment, build_video_record
 
 
@@ -24,6 +26,8 @@ INNERTUBE_URL_SEARCH = "https://www.youtube.com/youtubei/v1/search"
 INNERTUBE_URL_NEXT = "https://www.youtube.com/youtubei/v1/next"
 INNERTUBE_URL_PLAYER = "https://www.youtube.com/youtubei/v1/player"
 logger = logging.getLogger("social_youtube")
+
+DEFAULT_YT_DLP_MAX_COMMENTS = YouTubeSocialConfig().yt_dlp_max_comments
 
 MAX_SEARCH_PAGES = 5
 
@@ -75,6 +79,21 @@ def _iso_date(value: str) -> str:
         return f"{text[:4]}-{text[4:6]}-{text[6:]}"
     if re.match(r"\d{4}-\d{2}-\d{2}", text):
         return text
+    return ""
+
+
+def _title_from_markdown(content: str) -> str:
+    """Returns the title carried by Jina markdown metadata or its first heading."""
+    for line in (content or "").splitlines():
+        stripped = line.strip()
+        if stripped.lower().startswith("title:"):
+            value = stripped.split(":", 1)[1].strip()
+            if value:
+                return value
+        if stripped.startswith("# "):
+            value = stripped[2:].strip()
+            if value:
+                return value
     return ""
 
 
@@ -201,12 +220,37 @@ class YouTubeChannel(SportsChannel):
         except Exception as exc:
             logger.debug("yt-dlp probe failed: %s", exc)
 
+        innertube_ok = False
+        try:
+            probe = post_innertube(
+                INNERTUBE_URL_SEARCH, dict(INNERTUBE_CLIENT, query="timnas"), timeout=5
+            )
+            innertube_ok = isinstance(probe, dict) and bool(probe)
+        except Exception as exc:
+            logger.debug("innertube probe failed: %s", exc)
+
+        if innertube_ok:
+            self.active_backend = "innertube_api"
+            status_msg = f"Active: innertube_api, yt-dlp: {'available' if yt_dlp_ok else 'not found'}"
+            return "ok", status_msg
+
+        if yt_dlp_ok:
+            self.active_backend = "yt_dlp"
+            return "warn", "innertube_api probe failed; Active: yt_dlp"
+
+        jina_status, _ = self.jina.check()
+        if jina_status == "ok":
+            self.active_backend = "jina_reader"
+            return "warn", "innertube_api probe failed; Active: jina_reader (no comment support)"
+
         self.active_backend = "innertube_api"
-        status_msg = f"Active: innertube_api, yt-dlp: {'available' if yt_dlp_ok else 'not found'}"
-        return "ok", status_msg
+        return "error", "No YouTube backend available (innertube probe failed, yt-dlp not found, Jina unreachable)"
 
     def _extract_video_id(self, url: str) -> Optional[str]:
-        match = re.search(r"(?:v=|\/embed\/|\/watch\?v=|youtu\.be\/|\/v\/)([a-zA-Z0-9_-]{11})", url)
+        match = re.search(
+            r"(?:v=|\/embed\/|\/watch\?v=|youtu\.be\/|\/v\/|\/shorts\/|\/live\/)([a-zA-Z0-9_-]{11})",
+            url,
+        )
         return match.group(1) if match else None
 
     def _parse_search_page(
@@ -251,6 +295,95 @@ class YouTubeChannel(SportsChannel):
                 })
                 if len(results) >= limit:
                     return
+
+    def _parse_jina_search_markdown(
+        self,
+        markdown: str,
+        sport: str,
+        limit: int,
+        results: List[Dict[str, Any]],
+    ) -> None:
+        """Appends video stubs parsed from YouTube search results rendered by Jina."""
+        seen = {item.get("video_id") for item in results}
+        pattern = re.compile(
+            r"\[([^\]]*)\]\((https?://(?:www\.)?(?:youtube\.com/(?:watch\?v=|shorts/|live/)|youtu\.be/)"
+            r"([A-Za-z0-9_-]{11})[^)]*)\)"
+        )
+        for match in pattern.finditer(markdown or ""):
+            title = match.group(1).strip()
+            vid_id = match.group(3)
+            if vid_id in seen:
+                continue
+            seen.add(vid_id)
+            results.append({
+                "id": vid_id,
+                "video_id": vid_id,
+                "title": title,
+                "url": f"https://www.youtube.com/watch?v={vid_id}",
+                "author": "",
+                "published_date": "",
+                "sport": sport,
+                "source": "youtube",
+                "backend": "jina_reader",
+            })
+            if len(results) >= limit:
+                return
+
+    def channel_videos(
+        self,
+        identifier: str,
+        sport: str = "football",
+        limit: int = 10,
+    ) -> List[Dict[str, Any]]:
+        """Lists recent channel uploads through yt-dlp's flat playlist mode."""
+        ref = identifier.strip()
+        if not ref:
+            return []
+        if not ref.startswith(("http://", "https://")):
+            handle = ref if ref.startswith("@") else f"@{ref}"
+            url = f"https://www.youtube.com/{handle}/videos"
+        elif not any(part in ref for part in ("/videos", "/shorts", "/streams")):
+            url = ref.rstrip("/") + "/videos"
+        else:
+            url = ref
+
+        cmd = [
+            "yt-dlp",
+            url,
+            "--dump-single-json",
+            "--flat-playlist",
+            "--skip-download",
+            "--playlist-end",
+            str(limit),
+        ]
+        try:
+            proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
+            if proc.returncode != 0:
+                return []
+            data = json.loads(proc.stdout)
+        except Exception as exc:
+            logger.warning("[youtube] channel listing failed for %r: %s", identifier, exc)
+            return []
+
+        results: List[Dict[str, Any]] = []
+        for entry in data.get("entries", []) or []:
+            vid_id = entry.get("id")
+            if not vid_id:
+                continue
+            results.append({
+                "id": vid_id,
+                "video_id": vid_id,
+                "title": entry.get("title", ""),
+                "url": f"https://www.youtube.com/watch?v={vid_id}",
+                "author": entry.get("uploader", data.get("channel", "")),
+                "published_date": entry.get("upload_date", ""),
+                "sport": sport,
+                "source": "youtube",
+                "backend": "yt_dlp",
+            })
+            if len(results) >= limit:
+                break
+        return results
 
     def search(
         self,
@@ -325,6 +458,18 @@ class YouTubeChannel(SportsChannel):
                         return results
                 except Exception as exc:
                     logger.warning("[youtube] yt-dlp search failed for %r: %s", query, exc)
+                    continue
+
+            elif backend == "jina_reader":
+                url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(query)}"
+                try:
+                    res = self.jina.read_markdown(url)
+                    if res.get("status") == "success":
+                        self._parse_jina_search_markdown(res.get("content", ""), sport, limit, results)
+                    if results:
+                        return results
+                except Exception as exc:
+                    logger.warning("[youtube] jina search failed for %r: %s", query, exc)
                     continue
 
         return results
@@ -669,6 +814,9 @@ class YouTubeChannel(SportsChannel):
         video_id = self._extract_video_id(url)
         max_comments = config.get("max_comments", 50) if config else 50
         max_replies_per_comment = config.get("max_replies_per_comment", 10) if config else 10
+        yt_dlp_max_comments = config.get("yt_dlp_max_comments") if config else None
+        if yt_dlp_max_comments is None:
+            yt_dlp_max_comments = DEFAULT_YT_DLP_MAX_COMMENTS
         deadline = config.get("deadline") if config else None
         on_progress = config.get("on_progress") if config else None
 
@@ -747,13 +895,18 @@ class YouTubeChannel(SportsChannel):
 
             elif backend == "yt_dlp":
                 try:
+                    yt_dlp_cap = (
+                        yt_dlp_max_comments
+                        if max_comments is None
+                        else min(max_comments, yt_dlp_max_comments)
+                    )
                     cmd = [
                         "yt-dlp",
                         url,
                         "--dump-single-json",
                         "--skip-download",
                         "--get-comments",
-                        "--extractor-args", f"youtube:max_comments={max_comments}",
+                        "--extractor-args", f"youtube:max_comments={yt_dlp_cap}",
                     ]
                     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=30)
                     if proc.returncode == 0:
@@ -786,7 +939,7 @@ class YouTubeChannel(SportsChannel):
                                 root_map[pid]["replies"] = r_list[:max_replies_per_comment]
                                 root_map[pid]["reply_count"] = len(root_map[pid]["replies"])
 
-                        parsed_comments = top_comments[:max_comments]
+                        parsed_comments = top_comments[:yt_dlp_cap]
 
                         record = build_video_record(
                             video_id,
@@ -807,9 +960,10 @@ class YouTubeChannel(SportsChannel):
                         )
                         record["stop_reason"] = (
                             STOP_BACKEND_CAP
-                            if max_comments and len(parsed_comments) >= max_comments
+                            if yt_dlp_cap and len(parsed_comments) >= yt_dlp_cap
                             else STOP_EXHAUSTED
                         )
+                        record["truncated"] = record["stop_reason"] != STOP_EXHAUSTED
                         return record
                 except Exception as exc:
                     logger.warning("[youtube] yt-dlp extract failed for %s: %s", video_id, exc)
@@ -819,10 +973,11 @@ class YouTubeChannel(SportsChannel):
                 res = self.jina.read_markdown(url)
                 if res.get("status") == "success":
                     raw_content = res.get("content", "")
+                    title = res.get("title") or _title_from_markdown(raw_content) or video_id
                     record = build_video_record(
                         video_id,
                         url,
-                        res.get("title", ""),
+                        title,
                         clean_news_text(raw_content),
                         [],
                         "jina_reader",
