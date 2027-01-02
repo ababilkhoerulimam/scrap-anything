@@ -612,6 +612,68 @@ class TopicBackfillTests(TestCase):
         self.assertEqual(get.call_count, 1)
 
 
+class CandidateInterleavingTests(TestCase):
+    def _topic(self, root):
+        topic = root / "example.yaml"
+        topic.write_text("topic:\n  id: example\n  name: Example\nkeywords: [prabowo]\n", encoding="utf-8")
+        return topic
+
+    def _args(self, root, **overrides):
+        base = dict(
+            topic=self._topic(root), start_date=date(2024, 10, 20), end_date=date(2024, 10, 20),
+            portal=["detik.com"], archive_pages=None, archive_query=["demo"],
+            no_archive=False, query=[], workers=1, search_results=None, output=root / "out.jsonl",
+        )
+        base.update(overrides)
+        return SimpleNamespace(**base)
+
+    def test_orders_candidates_round_robin_across_hosts(self):
+        candidates = {
+            "a1": ("https://a.example/1", set(), set()),
+            "a2": ("https://a.example/2", set(), set()),
+            "a3": ("https://a.example/3", set(), set()),
+            "b1": ("https://b.example/1", set(), set()),
+            "b2": ("https://b.example/2", set(), set()),
+            "c1": ("https://c.example/1", set(), set()),
+        }
+        order = topic_backfill.interleave_candidates_by_host(candidates)
+        self.assertEqual(order[:3], ["a1", "b1", "c1"])
+        self.assertEqual([key for key in order if key.startswith("a")], ["a1", "a2", "a3"])
+        self.assertEqual([key for key in order if key.startswith("b")], ["b1", "b2"])
+        self.assertEqual(sorted(order), sorted(candidates))
+
+    def test_extract_runs_interleaved_across_portals(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            args = self._args(root, portal=["beritajatim.com", "fajar.co.id"], query=["demo"], workers=1)
+            items = {
+                "beritajatim.com": [
+                    {"url": f"https://beritajatim.com/a{i}", "queries": ["wordpress:x"]} for i in range(3)
+                ],
+                "fajar.co.id": [
+                    {"url": f"https://fajar.co.id/b{i}", "queries": ["wordpress:x"]} for i in range(2)
+                ],
+            }
+            seen = []
+
+            def accept(item, *args, **kwargs):
+                seen.append(item[0])
+                return ("accepted", None)
+
+            with patch.object(
+                topic_backfill, "discover_for_spec", side_effect=lambda spec, *a, **k: items[spec.domain]
+            ), patch.object(topic_backfill, "search_google_news", return_value=[]), patch.object(
+                topic_backfill, "extract_candidate", side_effect=accept
+            ):
+                topic_backfill.run_backfill(args)
+            self.assertEqual(seen[:4], [
+                "https://beritajatim.com/a0",
+                "https://fajar.co.id/b0",
+                "https://beritajatim.com/a1",
+                "https://fajar.co.id/b1",
+            ])
+
+
 class ProgressHeartbeatTests(TestCase):
     def test_progress_writes_heartbeat_immediately_on_enter(self):
         with TemporaryDirectory() as folder:

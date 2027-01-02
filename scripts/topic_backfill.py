@@ -1,6 +1,6 @@
 """Historical news discovery for any configured topic."""
 
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from contextlib import ExitStack
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
@@ -177,6 +177,21 @@ def _rate_limit_rps(domains):
     if not _RATE_LIMITS:
         _RATE_LIMITS.update({domain: spec.rate_limit_rps for domain, spec in load_archive_registry().items()})
     return max((_RATE_LIMITS.get(domain, 0.0) for domain in domains), default=0.0)
+
+
+def interleave_candidates_by_host(candidates):
+    """Orders candidate keys round-robin across hosts to spread per-origin pacing."""
+    buckets = defaultdict(deque)
+    for key, item in candidates.items():
+        buckets[urlsplit(item[0]).hostname or ""].append(key)
+    queues = deque(buckets.values())
+    order = []
+    while queues:
+        queue = queues.popleft()
+        order.append(queue.popleft())
+        if queue:
+            queues.append(queue)
+    return order
 
 
 def fetch_page(url, domains, data=None, *, replay=False, ignore_robots=False, ladder=False):
@@ -761,7 +776,8 @@ def run_backfill(args):
                     )
                 return result
 
-            results = pool.map(process_and_count, candidates.values())
+            ordered_keys = interleave_candidates_by_host(candidates)
+            results = pool.map(process_and_count, (candidates[key] for key in ordered_keys))
             if output.exists():
                 with output.open(encoding="utf-8") as previous:
                     for line in previous:
@@ -769,7 +785,7 @@ def run_backfill(args):
                         if row.get("topic") != topic or not start <= isoparse(row["publish_date"]).date() <= end:
                             raise ValueError(f"Existing output belongs to another topic or date range: {output}")
                         records[url_key(row["url"])] = row
-            for candidate_key, (signature, status, row, evidence, reused) in zip(candidates, results):
+            for candidate_key, (signature, status, row, evidence, reused) in zip(ordered_keys, results):
                 if checkpoint and not reused:
                     checkpoint.save_result(signature, status, row, evidence)
                 counts[status] += 1
