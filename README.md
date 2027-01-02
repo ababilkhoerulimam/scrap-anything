@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="logo.png" alt="scrap-anything Logo" width="128" height="128">
+  <img src="scrap-anything-logo-v2.png" alt="Scrap Anything orange clipping mascot" width="128" height="128">
 
   <h1>scrap-anything</h1>
   <p><strong>Topic-Agnostic News Intelligence, Social Discourse, and Multi-Modal Corpus Harvester</strong></p>
